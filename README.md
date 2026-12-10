@@ -13,8 +13,9 @@ temps maximum, ingrédients à éviter et une envie facultative.
 
 - **Recettes** : recherche sur Ricardo, Trois fois par jour et Marmiton, puis lecture du bloc
   schema.org `Recipe` (JSON-LD) de la page. Chaque recette affiche un lien vers sa source.
-- **Prix** : chaque ingrédient est cherché sur `superc.ca` (recherche des allées). Si le site
-  ne répond pas ou ne trouve rien, un prix moyen estimé est affiché avec un `*`.
+- **Prix** : chaque ingrédient est cherché dans la circulaire Super C de la semaine pour le code postal
+  donné, lue via Flipp (superc.ca bloque les programmes). Si l'ingrédient n'y est pas, ou sans code postal,
+  un prix moyen estimé est affiché avec un `*`.
   Le sel, le poivre, l'huile et l'eau comptent comme garde-manger et ne sont pas facturés.
 - **Coût d'un repas** : prix des produits × (personnes / portions de la recette).
 - Les quantités des ingrédients sont ajustées au nombre de personnes.
@@ -36,8 +37,7 @@ et le publie en Release :
 
 ## Limites connues
 
-- Les adresses de recherche des sites et la structure HTML de superc.ca sont dans
-  `core/src/main/kotlin/com/foodcreator/core/Recipes.kt` et `SuperC.kt`; elles n'ont pas pu être
-  vérifiées en direct et devront être ajustées si un site change.
-- Les prix SuperC sont ceux du magasin par défaut du site (pas de choix de succursale).
+- Les adresses de recherche des sites de recettes sont dans `core/src/main/kotlin/com/foodcreator/core/Recipes.kt`.
+- Les prix viennent d'une API Flipp publique mais non documentée (`SuperC.kt`) : elle peut changer sans préavis.
+  Seuls les produits en circulaire ont un vrai prix (quelques centaines par semaine); un prix au lb est pris tel quel.
 - Le filtre alimentaire repose sur des mots-clés : en cas d'allergie grave, relisez la recette.

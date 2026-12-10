@@ -49,12 +49,12 @@ class Planner(
         }.awaitAll().filterNotNull()
     }
 
-    fun price(recipe: Recipe, label: String, people: Int): Meal = Meal(
+    fun price(recipe: Recipe, label: String, people: Int, postalCode: String = ""): Meal = Meal(
         label = label,
         recipe = recipe,
         ingredients = recipe.ingredients.map { line ->
             if (Ingredients.isPantry(line)) PricedIngredient(line, null, pantry = true)
-            else PricedIngredient(line, prices.find(Ingredients.keyword(line)), pantry = false)
+            else PricedIngredient(line, prices.find(Ingredients.keyword(line), postalCode), pantry = false)
         },
         scale = people.toDouble() / (recipe.servings ?: 4),
     )
@@ -68,7 +68,7 @@ class Planner(
             val r = recipes.load(url) ?: continue
             if (!Ingredients.allowed(r, p.diets, p.avoid)) continue
             if (p.maxMinutes != null && (r.minutes ?: 0) > p.maxMinutes) continue
-            val meal = price(r, label, p.people)
+            val meal = price(r, label, p.people, p.postalCode)
             if (meal.cost <= maxCost && used.add(url)) return meal
             if (cheapest == null || meal.cost < cheapest.cost) cheapest = meal
         }

@@ -19,6 +19,8 @@ data class Preferences(
     val maxMinutes: Int? = null,
     /** Envie libre (« poulet », « italien »...), utilisée comme recherche. */
     val wish: String = "",
+    /** Code postal pour la circulaire de la succursale proche (A1A 1A1). Vide : prix estimés. */
+    val postalCode: String = "",
 )
 
 data class Recipe(
@@ -31,7 +33,7 @@ data class Recipe(
     val image: String?,
 )
 
-/** Produit à l'épicerie. [estimated] = prix de repli, l'épicerie n'a pas répondu. */
+/** Produit à l'épicerie. [estimated] = prix de repli, absent de la circulaire. */
 data class Product(val name: String, val price: Double, val url: String?, val estimated: Boolean = false)
 
 data class PricedIngredient(val line: String, val product: Product?, val pantry: Boolean)
@@ -48,5 +50,5 @@ interface RecipeProvider {
 
 interface PriceSource {
     val storeName: String
-    fun find(keyword: String): Product?
+    fun find(keyword: String, postalCode: String): Product?
 }

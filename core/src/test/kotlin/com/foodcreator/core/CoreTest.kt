@@ -55,17 +55,39 @@ class CoreTest {
         assertFalse(Ingredients.allowed(recipe("1 Coriandre fraîche"), emptySet(), listOf("coriandre")))
     }
 
-    @Test fun parsesSuperCTiles() {
-        val p = SuperCPrices.parseSearch(res("superc-search.html"))
-        assertEquals(1, p.size)
-        assertEquals("Natrel Lait 2 % 2 L", p[0].name)
-        assertEquals(4.99, p[0].price)
-        assertEquals("https://www.superc.ca/allees/produits-laitiers-et-oeufs/lait-2/p/064420010124", p[0].url)
+    private val flippData = """{"flyers":[
+        {"id":1,"merchant":"Super C","categories":["All Flyers","Groceries"]},
+        {"id":2,"merchant":"Maxi","categories":["Groceries"]},
+        {"id":3,"merchant":"Super C","categories":["Pharmacy"]}]}"""
+    private val flippItems = """[
+        {"name":"poitrines de poulet | chicken breasts","price":9.99},
+        {"name":"bouillon de poulet | chicken broth","price":1.99},
+        {"name":"laitue Boston | Boston lettuce","price":2.99},
+        {"name":"lait 2 % Natrel | Natrel 2% milk","price":5.49},
+        {"name":"pâte de tomates | tomato paste","price":1.25},
+        {"name":"fromage 2 pour","price":null}]"""
+
+    @Test fun readsSuperCFlyerFromFlipp() {
+        assertEquals(listOf(1L), SuperCPrices.flyerIds(flippData))
+        val items = SuperCPrices.parseItems(flippItems)
+        assertEquals(5, items.size)
+        assertEquals("poitrines de poulet", items[0].name)
+        assertEquals(5.49, SuperCPrices.match(items, "lait")!!.price) // pas la laitue
+        assertEquals(null, SuperCPrices.match(items, "tomates")) // pas la pâte de tomates
+        assertEquals(null, SuperCPrices.match(items, "poulet")) // ni le bouillon de poulet
+
+        val urls = mutableListOf<String>()
+        val prices = SuperCPrices { url -> urls += url; if ("/data?" in url) flippData else flippItems }
+        assertEquals(9.99, prices.find("poitrines de poulet", "h2x 1y4")!!.price)
+        assertTrue(prices.find("lentilles", "H2X1Y4")!!.estimated)
+        assertEquals(2, urls.size) // circulaire lue une seule fois
+        assertTrue("postal_code=H2X1Y4" in urls[0])
     }
 
     @Test fun superCFallsBackToEstimate() {
-        val prices = SuperCPrices { error("hors ligne") }
-        val p = prices.find("poitrines de poulet")!!
+        val offline = SuperCPrices { error("hors ligne") }
+        assertTrue(offline.find("poitrines de poulet", "H2X1Y4")!!.estimated)
+        val p = SuperCPrices { error("pas d'appel sans code postal") }.find("poitrines de poulet", "")!!
         assertTrue(p.estimated)
         assertEquals(12.0, p.price)
     }
@@ -81,7 +103,7 @@ class CoreTest {
 
     private object FakePrices : PriceSource {
         override val storeName = "Test"
-        override fun find(keyword: String) = Product(keyword, if ("poulet" in keyword) 12.0 else 3.0, null)
+        override fun find(keyword: String, postalCode: String) = Product(keyword, if ("poulet" in keyword) 12.0 else 3.0, null)
     }
 
     @Test fun plansWeekWithinDietAndWithoutDuplicates() = runBlocking {

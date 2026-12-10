@@ -111,7 +111,7 @@ fun App(vm: MainViewModel = viewModel()) {
 @Composable
 private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize(), Arrangement.Center) {
     Text("Planificateur de repas", style = MaterialTheme.typography.headlineMedium)
-    Text("Recettes de sites de cuisine, prix SuperC", style = MaterialTheme.typography.bodyMedium)
+    Text("Recettes de sites de cuisine, prix de la circulaire SuperC", style = MaterialTheme.typography.bodyMedium)
     Spacer(Modifier.height(32.dp))
     Button({ vm.go(Screen.Form(week = false)) }, Modifier.fillMaxWidth()) { Text("Repas unique") }
     Spacer(Modifier.height(12.dp))
@@ -127,8 +127,10 @@ private fun Form(week: Boolean, onSubmit: (Preferences) -> Unit) {
     var avoid by rememberSaveable { mutableStateOf("") }
     var wish by rememberSaveable { mutableStateOf("") }
     var maxMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
+    var postal by rememberSaveable { mutableStateOf("") }
     val peopleN = people.toIntOrNull()?.takeIf { it in 1..20 }
     val budgetN = budget.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
+    val postalOk = postal.isBlank() || Regex("""[A-Za-z]\d[A-Za-z] ?\d[A-Za-z]\d""").matches(postal.trim())
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(if (week) "Plan de la semaine" else "Repas unique", style = MaterialTheme.typography.headlineSmall)
@@ -137,6 +139,8 @@ private fun Form(week: Boolean, onSubmit: (Preferences) -> Unit) {
         OutlinedTextField(budget, { budget = it }, Modifier.fillMaxWidth(),
             label = { Text(if (week) "Budget pour la semaine ($)" else "Budget pour le repas ($)") },
             isError = budgetN == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+        OutlinedTextField(postal, { postal = it }, Modifier.fillMaxWidth(), label = { Text("Code postal (prix de la circulaire SuperC)") },
+            isError = !postalOk, supportingText = { Text("Facultatif : sans code postal, les prix sont estimés.") }, singleLine = true)
         Text("Préférences alimentaires")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Diet.entries.forEach { d ->
@@ -152,8 +156,8 @@ private fun Form(week: Boolean, onSubmit: (Preferences) -> Unit) {
         OutlinedTextField(avoid, { avoid = it }, Modifier.fillMaxWidth(), label = { Text("Ingrédients à éviter (séparés par des virgules)") })
         OutlinedTextField(wish, { wish = it }, Modifier.fillMaxWidth(), label = { Text("Une envie ? (ex. : poulet, mexicain)") }, singleLine = true)
         Button(
-            { onSubmit(Preferences(peopleN!!, budgetN!!, diets, avoid.split(',').map { it.trim() }.filter { it.isNotEmpty() }, maxMinutes, wish)) },
-            Modifier.fillMaxWidth(), enabled = peopleN != null && budgetN != null,
+            { onSubmit(Preferences(peopleN!!, budgetN!!, diets, avoid.split(',').map { it.trim() }.filter { it.isNotEmpty() }, maxMinutes, wish, postal.trim())) },
+            Modifier.fillMaxWidth(), enabled = peopleN != null && budgetN != null && postalOk,
         ) { Text("Générer") }
     }
 }
@@ -221,7 +225,7 @@ private fun MealDetail(m: Meal) {
             Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, "Coût estimé : ${m.cost.money()}").joinToString(" · "))
             TextButton({ uri.openUri(m.recipe.url) }) { Text("Voir la recette sur ${host(m.recipe.url)}") }
             if (m.ingredients.any { it.product?.estimated == true })
-                Text("* prix estimé : produit introuvable sur superc.ca", style = MaterialTheme.typography.bodySmall)
+                Text("* prix estimé : produit absent de la circulaire SuperC de la semaine", style = MaterialTheme.typography.bodySmall)
             Text("Ingrédients", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
         }
         items(m.ingredients) { ing ->
@@ -229,7 +233,7 @@ private fun MealDetail(m: Meal) {
                 Column(Modifier.weight(1f)) {
                     Text(Ingredients.scale(ing.line, m.scale))
                     ing.product?.takeUnless { it.estimated }?.let { p ->
-                        Text("SuperC : ${p.name}", style = MaterialTheme.typography.bodySmall,
+                        Text("Circulaire SuperC : ${p.name}", style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.clickable(enabled = p.url != null) { p.url?.let(uri::openUri) })
                     }
                 }

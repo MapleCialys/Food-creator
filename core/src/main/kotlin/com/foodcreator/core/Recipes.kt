@@ -16,6 +16,9 @@ object Http {
     fun get(url: String): Document =
         Jsoup.connect(url).userAgent(UA).header("Accept-Language", "fr-CA,fr;q=0.9").timeout(15_000).get()
 
+    fun text(url: String): String =
+        Jsoup.connect(url).userAgent(UA).ignoreContentType(true).timeout(15_000).execute().body()
+
     fun enc(q: String): String = URLEncoder.encode(q, "UTF-8")
 }
 
