@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +31,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
@@ -54,6 +57,7 @@ sealed interface Screen {
     data class Shopping(val meals: List<Meal>) : Screen
     data class Error(val text: String) : Screen
     data object MyList : Screen
+    data object Groceries : Screen
     /** [recipe] null : nouvelle recette. */
     data class EditRecipe(val recipe: Recipe?) : Screen
 }
@@ -97,6 +101,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveRecipe(r: Recipe) { myRecipes.save(r); persist(); back() }
     fun deleteRecipe(url: String) { myRecipes.delete(url); persist(); back() }
+
+    private val shopping = ShoppingList(settings.getString("liste", "[]") ?: "[]")
+    /** Liste de courses, cochée depuis le détail des recettes. */
+    var groceries by mutableStateOf(shopping.list())
+        private set
+
+    fun toggleGrocery(item: ShoppingItem) = editGroceries { toggle(item) }
+    fun addGroceries(items: List<ShoppingItem>) = editGroceries { addAll(items) }
+    fun setBought(item: ShoppingItem, bought: Boolean) = editGroceries { setBought(item.key, bought) }
+    fun removeBought() = editGroceries { removeBought() }
+    fun clearGroceries() = editGroceries { clear() }
+    fun groceriesCost() = shopping.remainingCost()
+
+    private fun editGroceries(change: ShoppingList.() -> Unit) {
+        shopping.change()
+        groceries = shopping.list()
+        settings.edit().putString("liste", shopping.toJson()).apply()
+    }
 
     private fun persist() {
         mine = myRecipes.list()
@@ -149,7 +171,8 @@ fun App(vm: MainViewModel = viewModel()) {
             }
             is Screen.Options -> Options(screen, vm)
             is Screen.Week -> WeekPlan(screen, vm)
-            is Screen.Detail -> MealDetail(screen.meal)
+            is Screen.Detail -> MealDetail(screen.meal, vm)
+            Screen.Groceries -> Groceries(vm)
             is Screen.Shopping -> Shopping(screen.meals)
             Screen.MyList -> MyList(vm)
             is Screen.EditRecipe -> EditRecipe(screen.recipe, vm)
@@ -191,6 +214,12 @@ private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize().verticalScro
     BigChoice("Un repas", "5 idées dans ton budget, avec photo", primary = true) { vm.go(Screen.Form(week = false)) }
     BigChoice("La semaine", "14 repas et la liste d'épicerie", primary = false) { vm.go(Screen.Form(week = true)) }
     HorizontalDivider(color = c.outlineVariant)
+    ListItem(
+        headlineContent = { Text("Ma liste de courses", style = MaterialTheme.typography.titleMedium) },
+        trailingContent = { Pill("${vm.groceries.count { !it.bought }}", c.primaryContainer, c.onPrimaryContainer) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { vm.go(Screen.Groceries) },
+    )
     ListItem(
         headlineContent = { Text("Mes recettes", style = MaterialTheme.typography.titleMedium) },
         trailingContent = { Pill("${vm.mine.size}", c.primaryContainer, c.onPrimaryContainer) },
@@ -394,8 +423,10 @@ private fun RemoteImage(url: String?, description: String, modifier: Modifier) {
 }
 
 @Composable
-private fun MealDetail(m: Meal) {
+private fun MealDetail(m: Meal, vm: MainViewModel) {
     val uri = LocalUriHandler.current
+    val items = remember(m) { m.ingredients.map { ShoppingList.item(m, it) } }
+    val inList = vm.groceries.map { it.key }.toSet()
     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             RemoteImage(m.recipe.image, m.recipe.title, Modifier.fillMaxWidth().height(220.dp))
@@ -409,13 +440,24 @@ private fun MealDetail(m: Meal) {
             if (m.ingredients.any { it.product?.estimated == true })
                 Text("* prix estimé : produit absent de la circulaire Super C de la semaine",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("INGRÉDIENTS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("INGRÉDIENTS", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Le garde-manger n'est pas ajouté d'office : on en a déjà, sauf exception cochée à la main.
+                val toAdd = items.filterIndexed { i, it -> !m.ingredients[i].pantry && it.key !in inList }
+                TextButton({ vm.addGroceries(toAdd) }, enabled = toAdd.isNotEmpty()) { Text("Tout ajouter à ma liste") }
+            }
         }
-        items(m.ingredients) { ing ->
+        items(m.ingredients.indices.toList()) { i ->
+            val ing = m.ingredients[i]
             val p = ing.product
             val deal = p != null && !p.estimated
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val checked = items[i].key in inList
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(checked, role = Role.Checkbox) { vm.toggleGrocery(items[i]) }.padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked, onCheckedChange = null)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(Ingredients.scale(ing.line, m.scale), style = MaterialTheme.typography.bodyLarge)
                     Text(when {
@@ -445,6 +487,56 @@ private fun MealDetail(m: Meal) {
             }
         }
     }
+}
+
+@Composable
+private fun Groceries(vm: MainViewModel) = Column(Modifier.fillMaxSize()) {
+    val c = MaterialTheme.colorScheme
+    var confirmClear by remember { mutableStateOf(false) }
+    Text("Ma liste de courses", style = MaterialTheme.typography.headlineMedium)
+    if (vm.groceries.isEmpty()) {
+        Text("Ta liste est vide. Coche des ingrédients dans le détail d'une recette pour les ajouter.",
+            Modifier.padding(top = 12.dp), color = c.onSurfaceVariant)
+        return@Column
+    }
+    Text("Reste à acheter : environ ${vm.groceriesCost().money()}", style = MaterialTheme.typography.titleSmall, color = c.primary)
+    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+        // Groupé par recette; ce qui est déjà acheté descend en bas de chaque groupe.
+        vm.groceries.groupBy { it.recipe }.forEach { (recipe, list) ->
+            item(key = "r:$recipe") {
+                Text(recipe.uppercase(), Modifier.padding(top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge, color = c.onSurfaceVariant)
+            }
+            items(list.sortedBy { it.bought }, key = { it.key }) { g ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(g.bought, role = Role.Checkbox) { vm.setBought(g, it) }.padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(g.bought, onCheckedChange = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(g.text, style = MaterialTheme.typography.bodyLarge,
+                            textDecoration = if (g.bought) TextDecoration.LineThrough else null,
+                            color = if (g.bought) c.onSurfaceVariant else c.onSurface)
+                        g.product?.let { Text(if (g.deal) "En circulaire · $it" else it, style = MaterialTheme.typography.labelMedium,
+                            color = if (g.deal && !g.bought) c.tertiary else c.onSurfaceVariant) }
+                    }
+                    g.price?.let { Text(it.money() + if (g.deal) "" else "*", style = MaterialTheme.typography.titleSmall,
+                        color = if (g.deal && !g.bought) c.tertiary else c.onSurfaceVariant) }
+                }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton({ vm.removeBought() }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = vm.groceries.any { it.bought }) { Text("Retirer les achetés") }
+        TextButton({ confirmClear = true }, Modifier.heightIn(min = 48.dp)) { Text("Vider") }
+    }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Vider la liste ?") },
+        text = { Text("Tous les ingrédients de la liste seront retirés.") },
+        confirmButton = { TextButton({ vm.clearGroceries(); confirmClear = false }) { Text("Vider") } },
+        dismissButton = { TextButton({ confirmClear = false }) { Text("Annuler") } },
+    )
 }
 
 @Composable

@@ -116,6 +116,29 @@ class CoreTest {
         assertTrue(options.all { it.deals == 1 }, options.map { it.recipe.title }.toString())
     }
 
+    @Test fun shoppingListTogglesAndReloads() {
+        val r = Recipe("Poulet", "u1", 4, 20, listOf("1 kg de poulet", "1 oignon", "sel"), emptyList(), null)
+        val meal = Planner(FakeRecipes(), FakePrices).price(r, "Idée 1", people = 2)
+        val (poulet, oignon, sel) = meal.ingredients.map { ShoppingList.item(meal, it) }
+        assertEquals("0,5 kg de poulet", poulet.text) // 2 personnes sur 4 portions
+        assertEquals(null, sel.product) // garde-manger
+
+        val list = ShoppingList()
+        list.addAll(listOf(poulet, oignon, sel))
+        list.toggle(sel)
+        assertFalse(sel.key in list)
+        list.addAll(listOf(poulet)) // pas de doublon
+        assertEquals(2, list.list().size)
+        assertEquals(15.0, list.remainingCost()) // poulet 12 + oignon 3
+        list.setBought(poulet.key, true)
+        assertEquals(3.0, list.remainingCost())
+
+        val reloaded = ShoppingList(list.toJson())
+        assertEquals(list.list(), reloaded.list())
+        reloaded.removeBought()
+        assertEquals(listOf(oignon), reloaded.list())
+    }
+
     @Test fun superCFallsBackToEstimate() {
         val offline = SuperCPrices { error("hors ligne") }
         assertTrue(offline.find("poitrines de poulet", "H2X1Y4")!!.estimated)
