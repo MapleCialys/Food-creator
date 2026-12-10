@@ -1,5 +1,6 @@
 package com.foodcreator.app
 
+import android.app.Application
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,7 +26,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.foodcreator.core.*
@@ -46,15 +47,31 @@ sealed interface Screen {
     data class Detail(val meal: Meal) : Screen
     data class Shopping(val meals: List<Meal>) : Screen
     data class Error(val text: String) : Screen
+    data object MyList : Screen
+    /** [recipe] null : nouvelle recette. */
+    data class EditRecipe(val recipe: Recipe?) : Screen
 }
 
-class MainViewModel : ViewModel() {
-    private val planner = Planner()
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val file = app.filesDir.resolve("mes-recettes.json")
+    private val myRecipes = MyRecipes(runCatching { file.readText() }.getOrDefault("[]"))
+    private val planner = Planner(CombinedRecipes(listOf(myRecipes, WebRecipes())))
+    var mine by mutableStateOf(myRecipes.list())
+        private set
     private var job: Job? = null
     val stack = mutableStateListOf<Screen>(Screen.Home)
 
     fun go(s: Screen) { stack += s }
     fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+
+    fun saveRecipe(r: Recipe) { myRecipes.save(r); persist(); back() }
+    fun deleteRecipe(url: String) { myRecipes.delete(url); persist(); back() }
+
+    private fun persist() {
+        mine = myRecipes.list()
+        val json = myRecipes.toJson()
+        viewModelScope.launch(Dispatchers.IO) { file.writeText(json) }
+    }
 
     private fun replaceLoading(s: Screen) { if (stack.lastOrNull() is Screen.Loading) stack[stack.lastIndex] = s }
 
@@ -101,6 +118,8 @@ fun App(vm: MainViewModel = viewModel()) {
             is Screen.Week -> WeekPlan(screen, vm)
             is Screen.Detail -> MealDetail(screen.meal)
             is Screen.Shopping -> Shopping(screen.meals)
+            Screen.MyList -> MyList(vm)
+            is Screen.EditRecipe -> EditRecipe(screen.recipe, vm)
             is Screen.Error -> Column {
                 Text(screen.text); Spacer(Modifier.height(16.dp)); Button({ vm.back() }) { Text("Retour") }
             }
@@ -116,6 +135,59 @@ private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize(), Arrangement
     Button({ vm.go(Screen.Form(week = false)) }, Modifier.fillMaxWidth()) { Text("Repas unique") }
     Spacer(Modifier.height(12.dp))
     Button({ vm.go(Screen.Form(week = true)) }, Modifier.fillMaxWidth()) { Text("Semaine (midi et soir)") }
+    Spacer(Modifier.height(12.dp))
+    OutlinedButton({ vm.go(Screen.MyList) }, Modifier.fillMaxWidth()) { Text("Mes recettes (${vm.mine.size})") }
+}
+
+@Composable
+private fun MyList(vm: MainViewModel) = Column(Modifier.fillMaxSize()) {
+    Text("Mes recettes", style = MaterialTheme.typography.headlineSmall)
+    Text("Elles sont proposées avant les recettes des sites quand elles correspondent.", style = MaterialTheme.typography.bodySmall)
+    Spacer(Modifier.height(8.dp))
+    Button({ vm.go(Screen.EditRecipe(null)) }, Modifier.fillMaxWidth()) { Text("Ajouter une recette") }
+    if (vm.mine.isEmpty()) Text("Aucune recette pour l'instant.", Modifier.padding(top = 16.dp))
+    LazyColumn(Modifier.weight(1f)) {
+        items(vm.mine) { r ->
+            ListItem(
+                headlineContent = { Text(r.title) },
+                supportingContent = { Text("${r.ingredients.size} ingrédients" + (r.servings?.let { " · $it portions" } ?: "")) },
+                modifier = Modifier.clickable { vm.go(Screen.EditRecipe(r)) },
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun EditRecipe(recipe: Recipe?, vm: MainViewModel) {
+    var title by rememberSaveable { mutableStateOf(recipe?.title ?: "") }
+    var servings by rememberSaveable { mutableStateOf(recipe?.servings?.toString() ?: "4") }
+    var minutes by rememberSaveable { mutableStateOf(recipe?.minutes?.toString() ?: "") }
+    var ingredients by rememberSaveable { mutableStateOf(recipe?.ingredients?.joinToString("\n") ?: "") }
+    var steps by rememberSaveable { mutableStateOf(recipe?.steps?.joinToString("\n") ?: "") }
+    val lines = { text: String -> text.lines().map { it.trim() }.filter { it.isNotEmpty() } }
+    val servingsN = servings.toIntOrNull()?.takeIf { it in 1..50 }
+    val minutesOk = minutes.isBlank() || minutes.toIntOrNull()?.takeIf { it > 0 } != null
+    val valid = title.isNotBlank() && lines(ingredients).isNotEmpty() && servingsN != null && minutesOk
+
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(if (recipe == null) "Nouvelle recette" else "Modifier la recette", style = MaterialTheme.typography.headlineSmall)
+        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Nom") }, singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(servings, { servings = it }, Modifier.weight(1f), label = { Text("Portions") }, isError = servingsN == null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+            OutlinedTextField(minutes, { minutes = it }, Modifier.weight(1f), label = { Text("Temps total (min)") }, isError = !minutesOk,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+        }
+        OutlinedTextField(ingredients, { ingredients = it }, Modifier.fillMaxWidth(), minLines = 4,
+            label = { Text("Ingrédients, un par ligne (ex. : 500 g de boeuf haché)") })
+        OutlinedTextField(steps, { steps = it }, Modifier.fillMaxWidth(), minLines = 4, label = { Text("Étapes, une par ligne") })
+        Button(
+            { vm.saveRecipe(Recipe(title.trim(), recipe?.url ?: "", servingsN, minutes.toIntOrNull(), lines(ingredients), lines(steps), null)) },
+            Modifier.fillMaxWidth(), enabled = valid,
+        ) { Text("Enregistrer") }
+        if (recipe != null) OutlinedButton({ vm.deleteRecipe(recipe.url) }, Modifier.fillMaxWidth()) { Text("Supprimer") }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -176,6 +248,7 @@ private fun WeekPlan(s: Screen.Week, vm: MainViewModel) = Column(Modifier.fillMa
             ListItem(
                 overlineContent = { Text(m.label) },
                 headlineContent = { Text(m.recipe.title) },
+                supportingContent = deals(m)?.let { { Text(it) } },
                 trailingContent = { Text(m.cost.money()) },
                 modifier = Modifier.clickable { vm.go(Screen.Detail(m)) },
             )
@@ -198,6 +271,7 @@ private fun Options(s: Screen.Options, vm: MainViewModel) = Column(Modifier.fill
                     Text(m.recipe.title, style = MaterialTheme.typography.titleMedium)
                     Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, m.cost.money(), host(m.recipe.url)).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall)
+                    deals(m)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 }
             }
         }
@@ -223,7 +297,7 @@ private fun MealDetail(m: Meal) {
             RemoteImage(m.recipe.image, m.recipe.title, Modifier.fillMaxWidth().height(220.dp))
             Text(m.recipe.title, style = MaterialTheme.typography.headlineSmall)
             Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, "Coût estimé : ${m.cost.money()}").joinToString(" · "))
-            TextButton({ uri.openUri(m.recipe.url) }) { Text("Voir la recette sur ${host(m.recipe.url)}") }
+            if (!MyRecipes.isMine(m.recipe.url)) TextButton({ uri.openUri(m.recipe.url) }) { Text("Voir la recette sur ${host(m.recipe.url)}") }
             if (m.ingredients.any { it.product?.estimated == true })
                 Text("* prix estimé : produit absent de la circulaire SuperC de la semaine", style = MaterialTheme.typography.bodySmall)
             Text("Ingrédients", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
@@ -267,4 +341,6 @@ private fun Shopping(meals: List<Meal>) {
     }
 }
 
-private fun host(url: String) = runCatching { java.net.URI(url).host.removePrefix("www.") }.getOrDefault(url)
+private fun deals(m: Meal) = m.deals.takeIf { it > 0 }?.let { "$it ingrédient${if (it > 1) "s" else ""} en rabais cette semaine" }
+
+private fun host(url: String) = if (MyRecipes.isMine(url)) "Mes recettes" else runCatching { java.net.URI(url).host.removePrefix("www.") }.getOrDefault(url)

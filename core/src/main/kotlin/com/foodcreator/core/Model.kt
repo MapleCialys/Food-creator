@@ -41,6 +41,8 @@ data class PricedIngredient(val line: String, val product: Product?, val pantry:
 data class Meal(val label: String, val recipe: Recipe, val ingredients: List<PricedIngredient>, val scale: Double) {
     // shortcut: coût = prix des emballages × portions demandées / portions de la recette, pas de calcul au gramme.
     val cost: Double get() = ingredients.sumOf { it.product?.price ?: 0.0 } * scale
+    /** Ingrédients dont le prix vient de la circulaire (en rabais cette semaine). */
+    val deals: Int get() = ingredients.count { it.product?.estimated == false }
 }
 
 interface RecipeProvider {
@@ -51,4 +53,6 @@ interface RecipeProvider {
 interface PriceSource {
     val storeName: String
     fun find(keyword: String, postalCode: String): Product?
+    /** Produits en rabais cette semaine; vide si l'épicerie n'en publie pas. */
+    fun deals(postalCode: String): List<Product> = emptyList()
 }

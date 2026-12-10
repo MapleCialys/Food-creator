@@ -14,7 +14,9 @@ class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSo
     private val flyers = HashMap<String, List<Product>>()
 
     override fun find(keyword: String, postalCode: String): Product? =
-        Ingredients.queries(keyword).firstNotNullOfOrNull { q -> match(items(postalCode), q) } ?: Fallback.estimate(keyword)
+        Ingredients.queries(keyword).firstNotNullOfOrNull { q -> match(items(postalCode), q, foods(keyword)) } ?: Fallback.estimate(keyword)
+
+    override fun deals(postalCode: String) = items(postalCode)
 
     /** Produits de la circulaire, lus une fois par code postal. Hors ligne : liste vide, et on réessaie au prochain appel. */
     private fun items(postalCode: String): List<Product> {
@@ -46,12 +48,20 @@ class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSo
             Product(name, price, null)
         }
 
-        // En français le produit commence par son nom principal : « pâte de tomates » n'est pas des tomates.
+        /**
+         * Le moins cher des produits qui commencent par [query] (« pâte de tomates » n'est pas des tomates) et qui contiennent
+         * tous les aliments [needed] de l'ingrédient complet (« côtes de dos de porc » ne remplace pas des côtes de veau).
+         */
         // shortcut: « lait » trouve encore « lait coco » et un prix au lb est pris tel quel; passer aux catégories Flipp si ça gêne.
-        fun match(items: List<Product>, query: String): Product? {
+        fun match(items: List<Product>, query: String, needed: Set<String> = foods(query)): Product? {
             val start = Regex("""^${Regex.escape(query)}s?(?!\p{L})""")
-            return items.filter { start.containsMatchIn(Ingredients.normalize(it.name)) }.minByOrNull { it.price }
+            return items.filter { val n = Ingredients.normalize(it.name); start.containsMatchIn(n) && foods(n).containsAll(needed) }
+                .minByOrNull { it.price }
         }
+
+        /** Aliments connus nommés dans un texte normalisé. */
+        fun foods(text: String): Set<String> =
+            (Fallback.FOODS + Planner.MAIN).filter { Regex("""(?<!\p{L})${Regex.escape(it)}s?(?!\p{L})""").containsMatchIn(text) }.toSet()
 
         private fun JSONArray?.objects() = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
         private fun JSONArray?.strings() = if (this == null) emptyList() else (0 until length()).map { optString(it) }
@@ -76,6 +86,7 @@ object Fallback {
         "cari" to 3.5, "origan" to 3.5, "thym" to 3.0, "cannelle" to 3.5,
     )
     private const val DEFAULT = 4.0
+    val FOODS: Set<String> get() = PRICES.keys
 
     fun estimate(keyword: String): Product {
         val key = PRICES.keys.firstOrNull { keyword.startsWith(it) } ?: PRICES.keys.firstOrNull { it in keyword }

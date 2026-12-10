@@ -3,6 +3,8 @@
 Application Android de planification de repas.
 
 - **Repas unique** : 5 idées de repas au choix, avec photo, dans le budget du repas.
+- **Mes recettes** : l'utilisateur enregistre ses propres recettes; elles passent avant celles des sites
+  quand elles correspondent à la recherche. Elles restent sur le téléphone (`mes-recettes.json`).
 - **Semaine** : 14 repas (midi et soir, du lundi au dimanche) et une liste d'épicerie.
 
 L'app pose quelques questions : nombre de personnes, budget, préférences alimentaires
@@ -11,8 +13,11 @@ temps maximum, ingrédients à éviter et une envie facultative.
 
 ## Fonctionnement
 
-- **Recettes** : recherche sur Ricardo, Trois fois par jour et Marmiton, puis lecture du bloc
+- **Recettes** : recherche sur Ricardo (via son API de recherche) et Marmiton, puis lecture du bloc
   schema.org `Recipe` (JSON-LD) de la page. Chaque recette affiche un lien vers sa source.
+- **Rabais d'abord** : les aliments principaux en circulaire (poulet, saumon, champignons…) sont cherchés
+  avant les thèmes habituels, et entre deux recettes dans le budget, celle qui a le plus d'ingrédients en
+  rabais gagne.
 - **Prix** : chaque ingrédient est cherché dans la circulaire Super C de la semaine pour le code postal
   donné, lue via Flipp (superc.ca bloque les programmes). Si l'ingrédient n'y est pas, ou sans code postal,
   un prix moyen estimé est affiché avec un `*`.

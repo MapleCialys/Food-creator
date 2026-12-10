@@ -22,39 +22,54 @@ object Http {
     fun enc(q: String): String = URLEncoder.encode(q, "UTF-8")
 }
 
-/** Un site de cuisine : page de recherche + forme des liens vers les recettes. */
-class RecipeSite(val name: String, private val searchUrl: String, private val recipeLink: Regex) {
+/** Un site de cuisine : adresse de recherche + lecture des liens de recettes dans la réponse. */
+class RecipeSite(val name: String, private val searchUrl: String, val recipeLinks: (String) -> List<String>) {
     fun searchUrl(query: String) = searchUrl.replace("{q}", Http.enc(query))
-
-    fun recipeLinks(doc: Document): List<String> = doc.select("a[href]")
-        .map { it.absUrl("href").substringBefore('#').substringBefore('?') }
-        .filter { recipeLink.matches(it) }
-        .distinct()
 
     companion object {
         // Les pages de recette de ces sites publient un bloc JSON-LD schema.org/Recipe.
+        // Trois fois par jour est retiré : ses pages de recette n'ont pas ce bloc.
         val DEFAULTS = listOf(
-            RecipeSite("Ricardo", "https://www.ricardocuisine.com/recherche?searchValue={q}",
-                Regex("""https://www\.ricardocuisine\.com/recettes/\d+-[\w-]+""")),
-            RecipeSite("Trois fois par jour", "https://www.troisfoisparjour.com/fr/?s={q}",
-                Regex("""https://www\.troisfoisparjour\.com/fr/recettes/[\w-]+/[\w-]+/?""")),
-            RecipeSite("Marmiton", "https://www.marmiton.org/recettes/recherche.aspx?aqt={q}",
-                Regex("""https://www\.marmiton\.org/recettes/recette_[\w-]+\.aspx""")),
+            // La page de recherche de Ricardo est remplie en JavaScript; son API renvoie les mêmes résultats en JSON.
+            RecipeSite("Ricardo", "https://www.ricardocuisine.com/api/search/?searchValue={q}", ::ricardoLinks),
+            RecipeSite("Marmiton", "https://www.marmiton.org/recettes/recherche.aspx?aqt={q}") {
+                htmlLinks(it, "https://www.marmiton.org/", Regex("""https://www\.marmiton\.org/recettes/recette_[\w-]+\.aspx"""))
+            },
         )
+
+        /** Lignes de l'API Ricardo : les recettes ont une adresse « 5548-pate-au-poulet », les thèmes non. */
+        fun ricardoLinks(json: String): List<String> {
+            val rows = JSONObject(json).optJSONObject("content")?.optJSONObject("results")?.optJSONArray("rows") ?: return emptyList()
+            return (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.optString("url") }
+                .filter { Regex("""\d+-[\w-]+""").matches(it) }
+                .map { "https://www.ricardocuisine.com/recettes/$it" }
+        }
+
+        fun htmlLinks(html: String, base: String, recipeLink: Regex): List<String> = Jsoup.parse(html, base).select("a[href]")
+            .map { it.absUrl("href").substringBefore('#').substringBefore('?') }
+            .filter { recipeLink.matches(it) }
+            .distinct()
     }
 }
 
 class WebRecipes(
     private val sites: List<RecipeSite> = RecipeSite.DEFAULTS,
+    private val fetchText: (String) -> String = Http::text,
     private val fetch: (String) -> Document = Http::get,
 ) : RecipeProvider {
     /** Liens de toutes les sources, entrelacés pour varier les sites. Un site en panne est ignoré. */
     override fun search(query: String): List<String> {
-        val perSite = sites.map { site -> runCatching { site.recipeLinks(fetch(site.searchUrl(query))) }.getOrDefault(emptyList()) }
+        val perSite = sites.map { site -> runCatching { site.recipeLinks(fetchText(site.searchUrl(query))) }.getOrDefault(emptyList()) }
         return (0 until (perSite.maxOfOrNull { it.size } ?: 0)).flatMap { i -> perSite.mapNotNull { it.getOrNull(i) } }
     }
 
     override fun load(url: String): Recipe? = runCatching { JsonLd.parseRecipe(fetch(url), url) }.getOrNull()
+}
+
+/** Plusieurs sources de recettes : les recherches sont mises bout à bout, la première qui connaît l'adresse la charge. */
+class CombinedRecipes(private val providers: List<RecipeProvider>) : RecipeProvider {
+    override fun search(query: String) = providers.flatMap { runCatching { it.search(query) }.getOrDefault(emptyList()) }
+    override fun load(url: String) = providers.firstNotNullOfOrNull { it.load(url) }
 }
 
 object JsonLd {

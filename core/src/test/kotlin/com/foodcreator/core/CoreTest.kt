@@ -75,6 +75,7 @@ class CoreTest {
         assertEquals(5.49, SuperCPrices.match(items, "lait")!!.price) // pas la laitue
         assertEquals(null, SuperCPrices.match(items, "tomates")) // pas la pâte de tomates
         assertEquals(null, SuperCPrices.match(items, "poulet")) // ni le bouillon de poulet
+        assertEquals(null, SuperCPrices.match(items, "poitrines", needed = setOf("poulet", "dinde"))) // poitrines de dinde : pas de poulet
 
         val urls = mutableListOf<String>()
         val prices = SuperCPrices { url -> urls += url; if ("/data?" in url) flippData else flippItems }
@@ -82,6 +83,37 @@ class CoreTest {
         assertTrue(prices.find("lentilles", "H2X1Y4")!!.estimated)
         assertEquals(2, urls.size) // circulaire lue une seule fois
         assertTrue("postal_code=H2X1Y4" in urls[0])
+    }
+
+    @Test fun readsRicardoSearchApi() {
+        val json = """{"status":"success","content":{"results":{"rows":[{"url":"5548-pate-au-poulet-le-meilleur"},{"url":"themes\/sante"}]}}}"""
+        assertEquals(listOf("https://www.ricardocuisine.com/recettes/5548-pate-au-poulet-le-meilleur"), RecipeSite.ricardoLinks(json))
+        assertEquals(listOf("Ricardo", "Marmiton"), RecipeSite.DEFAULTS.map { it.name })
+    }
+
+    @Test fun myRecipesSaveSearchAndReload() {
+        val mine = MyRecipes()
+        val a = mine.save(Recipe("Pâté chinois de maman", "", 6, 45, listOf("1 lb de boeuf haché", "1 boîte de maïs"), listOf("Monter."), null))
+        val b = mine.save(Recipe("Soupe", "", null, null, listOf("2 carottes"), emptyList(), null))
+        assertEquals(listOf("mes-recettes:1", "mes-recettes:2"), listOf(a.url, b.url))
+        assertEquals(listOf(a.url), mine.search("boeuf"))
+        mine.save(a.copy(title = "Pâté chinois"))
+        mine.delete(b.url)
+        val reloaded = MyRecipes(mine.toJson())
+        assertEquals(listOf(a.copy(title = "Pâté chinois")), reloaded.list())
+        assertEquals("mes-recettes:2", reloaded.save(b.copy(url = "")).url)
+    }
+
+    @Test fun prefersRecipesWithFlyerDeals() = runBlocking {
+        // Seul le tofu est en circulaire : entre deux recettes dans le budget, celle au tofu gagne.
+        val prices = object : PriceSource {
+            override val storeName = "Test"
+            override fun find(keyword: String, postalCode: String) = Product(keyword, 3.0, null, estimated = "tofu" !in keyword)
+            override fun deals(postalCode: String) = listOf(Product("tofu ferme Sunrise", 2.5, null))
+        }
+        val options = Planner(FakeRecipes(), prices, Random(3)).options(Preferences(people = 4, budget = 50.0, postalCode = "H2X1Y4"))
+        assertEquals(5, options.size)
+        assertTrue(options.all { it.deals == 1 }, options.map { it.recipe.title }.toString())
     }
 
     @Test fun superCFallsBackToEstimate() {
@@ -114,7 +146,7 @@ class CoreTest {
         assertTrue(week.all { m -> m.ingredients.none { "poulet" in it.line } })
         // tofu 3 $ + oignon 3 $, pour 2 personnes sur 4 portions
         assertEquals(3.0, week.first().cost)
-        assertEquals(listOf("bloc de tofu", "oignon"), Planner.shoppingList(week).map { it.first.name })
+        assertEquals(listOf("oignon", "tofu"), Planner.shoppingList(week).map { it.first.name })
     }
 
     @Test fun fiveDistinctOptionsWithinBudget() = runBlocking {
