@@ -57,10 +57,12 @@ class WebRecipes(
     private val fetchText: (String) -> String = Http::text,
     private val fetch: (String) -> Document = Http::get,
 ) : RecipeProvider {
-    /** Liens de toutes les sources, entrelacés pour varier les sites. Un site en panne est ignoré. */
-    override fun search(query: String): List<String> {
+    private val searches = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    /** Liens de toutes les sources, entrelacés pour varier les sites, gardés pour la session. Un site en panne est ignoré. */
+    override fun search(query: String): List<String> = searches.getOrPut(query) {
         val perSite = sites.map { site -> runCatching { site.recipeLinks(fetchText(site.searchUrl(query))) }.getOrDefault(emptyList()) }
-        return (0 until (perSite.maxOfOrNull { it.size } ?: 0)).flatMap { i -> perSite.mapNotNull { it.getOrNull(i) } }
+        (0 until (perSite.maxOfOrNull { it.size } ?: 0)).flatMap { i -> perSite.mapNotNull { it.getOrNull(i) } }
     }
 
     override fun load(url: String): Recipe? = runCatching { JsonLd.parseRecipe(fetch(url), url) }.getOrNull()

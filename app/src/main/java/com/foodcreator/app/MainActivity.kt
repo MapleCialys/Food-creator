@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
 import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 sealed interface Screen {
@@ -58,6 +63,7 @@ sealed interface Screen {
     data class Error(val text: String) : Screen
     data object MyList : Screen
     data object Groceries : Screen
+    data object Journal : Screen
     /** [recipe] null : nouvelle recette. */
     data class EditRecipe(val recipe: Recipe?) : Screen
 }
@@ -67,7 +73,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val myRecipes = MyRecipes(runCatching { file.readText() }.getOrDefault("[]"))
     private val settings = app.getSharedPreferences("popote", Context.MODE_PRIVATE)
     private val prices = SuperCPrices()
-    private val planner = Planner(CombinedRecipes(listOf(myRecipes, WebRecipes())), prices)
+    private val journal = RecipeJournal(settings.getString("carnet", "[]") ?: "[]")
+    private val planner = Planner(CombinedRecipes(listOf(myRecipes, WebRecipes())), prices, journal = journal)
+    /** Favoris, recettes choisies et notes. */
+    var saved by mutableStateOf(journal.list())
+        private set
+
+    fun toggleFavorite(r: Recipe) = editJournal { toggleFavorite(r) }
+    fun choose(r: Recipe) = editJournal { choose(r, System.currentTimeMillis()) }
+    fun rate(r: Recipe, stars: Int) = editJournal { rate(r, stars, System.currentTimeMillis()) }
+
+    private fun editJournal(change: RecipeJournal.() -> Unit) {
+        journal.change()
+        saved = journal.list()
+        settings.edit().putString("carnet", journal.toJson()).apply()
+    }
+
+    /** Ouvre une recette du carnet, avec les prix de la semaine pour le dernier nombre de personnes. */
+    fun openSaved(r: Recipe) {
+        go(Screen.Loading("Calcul des prix…"))
+        viewModelScope.launch {
+            val meal = withContext(Dispatchers.IO) { planner.price(r, "Carnet", settings.getInt("people", 2), postal) }
+            replaceLoading(Screen.Detail(meal))
+        }
+    }
     var mine by mutableStateOf(myRecipes.list())
         private set
     /** Code postal retenu d'une fois à l'autre. */
@@ -130,6 +159,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun generate(prefs: Preferences, week: Boolean, exclude: Set<String> = emptySet()) {
         savePostal(prefs.postalCode)
+        settings.edit().putInt("people", prefs.people).apply()
         go(Screen.Loading(if (week) "Préparation de la semaine…" else "Recherche de 5 idées de repas…"))
         job?.cancel()
         job = viewModelScope.launch {
@@ -173,6 +203,7 @@ fun App(vm: MainViewModel = viewModel()) {
             is Screen.Week -> WeekPlan(screen, vm)
             is Screen.Detail -> MealDetail(screen.meal, vm)
             Screen.Groceries -> Groceries(vm)
+            Screen.Journal -> Journal(vm)
             is Screen.Shopping -> Shopping(screen.meals)
             Screen.MyList -> MyList(vm)
             is Screen.EditRecipe -> EditRecipe(screen.recipe, vm)
@@ -215,6 +246,12 @@ private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize().verticalScro
     BigChoice("La semaine", "14 repas et la liste d'épicerie", primary = false) { vm.go(Screen.Form(week = true)) }
     HorizontalDivider(color = c.outlineVariant)
     ListItem(
+        headlineContent = { Text("Favoris et recettes choisies", style = MaterialTheme.typography.titleMedium) },
+        trailingContent = { Pill("${vm.saved.size}", c.primaryContainer, c.onPrimaryContainer) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { vm.go(Screen.Journal) },
+    )
+    ListItem(
         headlineContent = { Text("Ma liste de courses", style = MaterialTheme.typography.titleMedium) },
         trailingContent = { Pill("${vm.groceries.count { !it.bought }}", c.primaryContainer, c.onPrimaryContainer) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -256,6 +293,30 @@ private fun Pill(text: String, container: Color, content: Color, modifier: Modif
 
 @Composable
 private fun DealPill(m: Meal) = deals(m)?.let { Pill(it, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) }
+
+@Composable
+private fun FavoriteButton(r: Recipe, vm: MainViewModel) {
+    val on = vm.saved.any { it.recipe.url == r.url && it.favorite }
+    IconButton({ vm.toggleFavorite(r) }) {
+        Icon(if (on) HeartFilled else HeartOutline, if (on) "Retirer des favoris" else "Ajouter aux favoris",
+            tint = if (on) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Étoiles de 1 à 5; [onRate] null : affichage seul. */
+@Composable
+private fun Stars(rating: Int?, size: Int = 32, onRate: ((Int) -> Unit)? = null) = Row {
+    (1..5).forEach { n ->
+        val on = rating != null && n <= rating
+        val star = @Composable { Icon(if (on) StarFilled else StarOutline, null, Modifier.size(size.dp),
+            tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline) }
+        if (onRate == null) star()
+        else IconButton({ onRate(n) }, Modifier.semantics { contentDescription = "$n étoile${if (n > 1) "s" else ""}" }) { star() }
+    }
+}
+
+private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.CANADA_FRENCH)
+private fun date(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(dateFormat)
 
 /** Carte blanche à bordure fine, la surface de base de la charte. */
 @Composable
@@ -381,6 +442,7 @@ private fun WeekPlan(s: Screen.Week, vm: MainViewModel) = Column(Modifier.fillMa
                         DealPill(m)
                     }
                     Text(m.cost.money(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                    FavoriteButton(m.recipe, vm)
                 }
             }
         }
@@ -398,8 +460,11 @@ private fun Options(s: Screen.Options, vm: MainViewModel) = Column(Modifier.fill
         items(s.meals) { m ->
             PopoteCard({ vm.go(Screen.Detail(m)) }) {
                 RemoteImage(m.recipe.image, m.recipe.title, Modifier.fillMaxWidth().height(160.dp))
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(m.recipe.title, style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(m.recipe.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        FavoriteButton(m.recipe, vm)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, m.cost.money(), host(m.recipe.url)).joinToString(" · "),
                             Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -430,11 +495,24 @@ private fun MealDetail(m: Meal, vm: MainViewModel) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             RemoteImage(m.recipe.image, m.recipe.title, Modifier.fillMaxWidth().height(220.dp))
-            Text(m.recipe.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 12.dp))
+            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(m.recipe.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                FavoriteButton(m.recipe, vm)
+            }
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 m.recipe.minutes?.let { Pill("$it min", MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface) }
                 Pill(m.cost.money(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                 DealPill(m)
+            }
+            val entry = vm.saved.firstOrNull { it.recipe.url == m.recipe.url }
+            val chosenAt = entry?.chosenAt
+            if (chosenAt == null) {
+                Button({ vm.choose(m.recipe) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    Text("Je choisis cette recette", style = MaterialTheme.typography.titleMedium)
+                }
+            } else {
+                Text("Choisie le ${date(chosenAt)} · ta note :", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Stars(entry?.rating) { vm.rate(m.recipe, it) }
             }
             if (!MyRecipes.isMine(m.recipe.url)) TextButton({ uri.openUri(m.recipe.url) }) { Text("Voir la recette sur ${host(m.recipe.url)}") }
             if (m.ingredients.any { it.product?.estimated == true })
@@ -484,6 +562,38 @@ private fun MealDetail(m: Meal, vm: MainViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("${i + 1}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                 Text(step, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Journal(vm: MainViewModel) = Column(Modifier.fillMaxSize()) {
+    val c = MaterialTheme.colorScheme
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    Text("Favoris et recettes choisies", style = MaterialTheme.typography.headlineMedium)
+    Text("Les recettes notées 4 ou 5 étoiles et les favoris sont proposés en priorité; celles à 1 ou 2 étoiles ne reviennent plus.",
+        style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(!favoritesOnly, { favoritesOnly = false }, { Text("Toutes") })
+        FilterChip(favoritesOnly, { favoritesOnly = true }, { Text("Favoris") })
+    }
+    val list = vm.saved.filter { !favoritesOnly || it.favorite }.sortedByDescending { it.chosenAt ?: 0 }
+    if (list.isEmpty()) Text(if (favoritesOnly) "Aucun favori. Touche le cœur à côté d'une recette pour l'ajouter."
+        else "Rien pour l'instant. Choisis une recette ou touche son cœur pour la retrouver ici.",
+        Modifier.padding(top = 16.dp), color = c.onSurfaceVariant)
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
+        items(list, key = { it.recipe.url }) { e ->
+            PopoteCard({ vm.openSaved(e.recipe) }) {
+                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(e.recipe.title, style = MaterialTheme.typography.titleMedium)
+                        Text(listOfNotNull(host(e.recipe.url), e.chosenAt?.let { "choisie le ${date(it)}" }).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+                        if (e.rating != null) Stars(e.rating, size = 18)
+                    }
+                    FavoriteButton(e.recipe, vm)
+                }
             }
         }
     }

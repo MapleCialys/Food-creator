@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /** Recettes enregistrées par l'utilisateur, gardées en JSON par l'app. Leur adresse est « mes-recettes:<n> ». */
 class MyRecipes(json: String = "[]") : RecipeProvider {
-    private val recipes = JSONArray(json).let { a -> (0 until a.length()).map { fromJson(a.getJSONObject(it)) } }.toMutableList()
+    private val recipes = JSONArray(json).let { a -> (0 until a.length()).map { recipeFromJson(a.getJSONObject(it)) } }.toMutableList()
 
     @Synchronized fun list(): List<Recipe> = recipes.toList()
 
@@ -19,7 +19,7 @@ class MyRecipes(json: String = "[]") : RecipeProvider {
 
     @Synchronized fun delete(url: String) { recipes.removeAll { it.url == url } }
 
-    @Synchronized fun toJson(): String = JSONArray(recipes.map(::toJson)).toString()
+    @Synchronized fun toJson(): String = JSONArray(recipes.map(::recipeToJson)).toString()
 
     /** Recettes dont le titre ou un ingrédient contient la recherche. */
     @Synchronized override fun search(query: String): List<String> {
@@ -33,15 +33,16 @@ class MyRecipes(json: String = "[]") : RecipeProvider {
         const val PREFIX = "mes-recettes:"
         fun isMine(url: String) = url.startsWith(PREFIX)
 
-        private fun toJson(r: Recipe) = JSONObject().put("title", r.title).put("url", r.url).put("servings", r.servings)
-            .put("minutes", r.minutes).put("ingredients", JSONArray(r.ingredients)).put("steps", JSONArray(r.steps))
-
-        private fun fromJson(o: JSONObject) = Recipe(
-            title = o.getString("title"), url = o.getString("url"),
-            servings = o.optInt("servings").takeIf { it > 0 }, minutes = o.optInt("minutes").takeIf { it > 0 },
-            ingredients = o.getJSONArray("ingredients").let { a -> (0 until a.length()).map(a::getString) },
-            steps = o.optJSONArray("steps")?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList(),
-            image = null,
-        )
     }
 }
+
+internal fun recipeToJson(r: Recipe): JSONObject = JSONObject().put("title", r.title).put("url", r.url).put("servings", r.servings)
+    .put("minutes", r.minutes).put("ingredients", JSONArray(r.ingredients)).put("steps", JSONArray(r.steps)).put("image", r.image)
+
+internal fun recipeFromJson(o: JSONObject) = Recipe(
+    title = o.getString("title"), url = o.getString("url"),
+    servings = o.optInt("servings").takeIf { it > 0 }, minutes = o.optInt("minutes").takeIf { it > 0 },
+    ingredients = o.getJSONArray("ingredients").let { a -> (0 until a.length()).map(a::getString) },
+    steps = o.optJSONArray("steps")?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList(),
+    image = o.optString("image").takeIf { o.has("image") && !o.isNull("image") && it.isNotBlank() },
+)

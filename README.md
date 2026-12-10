@@ -5,6 +5,9 @@ Application Android de planification de repas.
 - **Repas unique** : 5 idées de repas au choix, avec photo, dans le budget du repas.
 - **Ma liste de courses** : dans le détail d'une recette, on coche les ingrédients à acheter; la liste
   les regroupe par recette, et on coche ce qui est acheté pendant l'épicerie.
+- **Favoris et notes** : un cœur met une recette en favori; « Je choisis cette recette » la retient, et on
+  lui donne 1 à 5 étoiles. Les recettes à 4-5 étoiles et les favoris sont proposés en priorité (et leurs
+  aliments principaux cherchés plus souvent); celles à 1-2 étoiles ne sont plus proposées.
 - **Mes recettes** : l'utilisateur enregistre ses propres recettes; elles passent avant celles des sites
   quand elles correspondent à la recherche. Elles restent sur le téléphone (`mes-recettes.json`).
 - **Semaine** : 14 repas (midi et soir, du lundi au dimanche) et une liste d'épicerie.

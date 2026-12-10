@@ -139,6 +139,36 @@ class CoreTest {
         assertEquals(listOf(oignon), reloaded.list())
     }
 
+    @Test fun journalRemembersFavoritesChoicesAndRatings() {
+        val r = Recipe("Saumon miel", "https://ex.com/saumon", 4, 30, listOf("4 filets de saumon", "miel"), listOf("Cuire."), "https://ex.com/s.jpg")
+        val j = RecipeJournal()
+        j.toggleFavorite(r)
+        assertEquals(4, j.score(r.url))
+        assertEquals(listOf(r.url), j.search("saumon"))
+        j.rate(r, 2, now = 1000)
+        assertTrue(j.disliked(r.url))
+        assertEquals(emptyList(), j.search("saumon")) // plus proposée
+        j.rate(r, 5, now = 2000)
+        assertEquals(listOf("saumon"), j.likedFoods())
+
+        val reloaded = RecipeJournal(j.toJson())
+        assertEquals(Saved(r, favorite = true, rating = 5, chosenAt = 1000), reloaded[r.url])
+        reloaded.toggleFavorite(r); reloaded.rate(r, 5, now = 3000) // retire favori et note : reste « choisie »
+        assertEquals(Saved(r, chosenAt = 1000), reloaded[r.url])
+    }
+
+    @Test fun plannerFollowsRatings() = runBlocking {
+        val recipes = FakeRecipes()
+        val journal = RecipeJournal()
+        (1..40).forEach { i -> if (i != 7) journal.rate(recipes.load("u$i")!!, 1, now = 1) } // tout détesté sauf u7
+        val options = Planner(recipes, FakePrices, Random(4), journal).options(Preferences(people = 4, budget = 50.0), count = 2)
+        assertEquals(listOf("u7"), options.map { it.recipe.url })
+
+        val fans = RecipeJournal().apply { rate(recipes.load("u12")!!, 5, now = 1) }
+        val first = Planner(recipes, FakePrices, Random(5), fans).options(Preferences(people = 4, budget = 50.0), count = 1)
+        assertEquals("u12", first.single().recipe.url) // 5 étoiles, essayée en premier
+    }
+
     @Test fun superCFallsBackToEstimate() {
         val offline = SuperCPrices { error("hors ligne") }
         assertTrue(offline.find("poitrines de poulet", "H2X1Y4")!!.estimated)
