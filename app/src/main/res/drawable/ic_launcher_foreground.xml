@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Une marmite au trait, dans la zone sûre de 66 dp au centre de l'icône adaptative. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FBF7F0" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M36,50 L72,50 L72,66 C72,71 68,74 63,74 L45,74 C40,74 36,71 36,66 Z M30,50 L36,50 M72,50 L78,50 M34,44 L74,44 M50,44 C50,40 58,40 58,44" />
+    <path android:strokeColor="#FBF7F0" android:strokeWidth="3" android:strokeLineCap="round"
+        android:pathData="M47,36 C45,33 49,31 47,28 M54,36 C52,33 56,31 54,28 M61,36 C59,33 63,31 61,28" />
+</vector>

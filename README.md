@@ -1,4 +1,4 @@
-# Food Creator
+# Popote
 
 Application Android de planification de repas.
 
@@ -24,6 +24,12 @@ temps maximum, ingrédients à éviter et une envie facultative.
   Le sel, le poivre, l'huile et l'eau comptent comme garde-manger et ne sont pas facturés.
 - **Coût d'un repas** : prix des produits × (personnes / portions de la recette).
 - Les quantités des ingrédients sont ajustées au nombre de personnes.
+
+## Charte graphique
+
+Direction « Marché frais » : fond crème `#FBF7F0`, vert basilic `#2F6B4F` pour l'action, rouge tomate
+réservé aux rabais, police Plus Jakarta Sans (licence OFL, `licenses/`). Mode clair et sombre selon le
+téléphone. Couleurs, typo et formes : `app/src/main/java/com/foodcreator/app/Theme.kt`.
 
 ## Structure
 

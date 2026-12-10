@@ -1,17 +1,21 @@
 package com.foodcreator.app
 
 import android.app.Application
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -19,12 +23,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -55,9 +61,34 @@ sealed interface Screen {
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val file = app.filesDir.resolve("mes-recettes.json")
     private val myRecipes = MyRecipes(runCatching { file.readText() }.getOrDefault("[]"))
-    private val planner = Planner(CombinedRecipes(listOf(myRecipes, WebRecipes())))
+    private val settings = app.getSharedPreferences("popote", Context.MODE_PRIVATE)
+    private val prices = SuperCPrices()
+    private val planner = Planner(CombinedRecipes(listOf(myRecipes, WebRecipes())), prices)
     var mine by mutableStateOf(myRecipes.list())
         private set
+    /** Code postal retenu d'une fois à l'autre. */
+    var postal by mutableStateOf(settings.getString("postal", "") ?: "")
+        private set
+    /** Produits de la circulaire qui sont des aliments connus, pour l'accueil; null : pas encore lus. */
+    var deals by mutableStateOf<List<Product>?>(null)
+        private set
+
+    init { loadDeals() }
+
+    private fun loadDeals() {
+        val code = postal.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            deals = withContext(Dispatchers.IO) { prices.deals(code) }.filter { SuperCPrices.foods(Ingredients.normalize(it.name)).isNotEmpty() }
+        }
+    }
+
+    private fun savePostal(code: String) {
+        if (code == postal) return
+        postal = code
+        settings.edit().putString("postal", code).apply()
+        deals = null
+        loadDeals()
+    }
     private var job: Job? = null
     val stack = mutableStateListOf<Screen>(Screen.Home)
 
@@ -76,6 +107,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun replaceLoading(s: Screen) { if (stack.lastOrNull() is Screen.Loading) stack[stack.lastIndex] = s }
 
     fun generate(prefs: Preferences, week: Boolean, exclude: Set<String> = emptySet()) {
+        savePostal(prefs.postalCode)
         go(Screen.Loading(if (week) "Préparation de la semaine…" else "Recherche de 5 idées de repas…"))
         job?.cancel()
         job = viewModelScope.launch {
@@ -95,8 +127,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { App() } } }
+        setContent { PopoteTheme { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { App() } } }
     }
 }
 
@@ -107,12 +140,12 @@ private fun Double.money() = money.format(this)
 fun App(vm: MainViewModel = viewModel()) {
     val screen = vm.stack.last()
     BackHandler(enabled = vm.stack.size > 1) { vm.back() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 16.dp)) {
         when (screen) {
             Screen.Home -> Home(vm)
-            is Screen.Form -> Form(screen.week) { vm.generate(it, screen.week) }
+            is Screen.Form -> Form(screen.week, vm.postal) { vm.generate(it, screen.week) }
             is Screen.Loading -> Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                CircularProgressIndicator(); Spacer(Modifier.height(16.dp)); Text(screen.text)
+                CircularProgressIndicator(); Spacer(Modifier.height(16.dp)); Text(screen.text, style = MaterialTheme.typography.titleMedium)
             }
             is Screen.Options -> Options(screen, vm)
             is Screen.Week -> WeekPlan(screen, vm)
@@ -127,33 +160,99 @@ fun App(vm: MainViewModel = viewModel()) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize(), Arrangement.Center) {
-    Text("Planificateur de repas", style = MaterialTheme.typography.headlineMedium)
-    Text("Recettes de sites de cuisine, prix de la circulaire SuperC", style = MaterialTheme.typography.bodyMedium)
-    Spacer(Modifier.height(32.dp))
-    Button({ vm.go(Screen.Form(week = false)) }, Modifier.fillMaxWidth()) { Text("Repas unique") }
-    Spacer(Modifier.height(12.dp))
-    Button({ vm.go(Screen.Form(week = true)) }, Modifier.fillMaxWidth()) { Text("Semaine (midi et soir)") }
-    Spacer(Modifier.height(12.dp))
-    OutlinedButton({ vm.go(Screen.MyList) }, Modifier.fillMaxWidth()) { Text("Mes recettes (${vm.mine.size})") }
+private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Popote", style = MaterialTheme.typography.titleMedium, color = c.primary)
+        Text("Qu'est-ce qu'on mange cette semaine ?", style = MaterialTheme.typography.headlineLarge)
+    }
+    Surface(shape = MaterialTheme.shapes.medium, color = c.tertiaryContainer, contentColor = c.onTertiaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val deals = vm.deals
+            when {
+                vm.postal.isBlank() -> Text("Entre ton code postal dans « Un repas » ou « La semaine » pour voir les rabais de ta succursale Super C.")
+                deals == null -> Text("Lecture de la circulaire Super C…")
+                deals.isEmpty() -> Text("Circulaire Super C indisponible pour le moment : les prix seront estimés.")
+                else -> {
+                    Text("${deals.size} aliments en rabais chez Super C", style = MaterialTheme.typography.titleMedium)
+                    val main = deals.filter { d -> Planner.MAIN.any { it in Ingredients.normalize(d.name) } }.ifEmpty { deals }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        main.take(3).forEach { d ->
+                            Pill("${d.name.replaceFirstChar { it.uppercase() }} ${d.price.money()}", c.surfaceContainerLowest, c.onTertiaryContainer, Modifier.widthIn(max = 240.dp))
+                        }
+                    }
+                    Text("Circulaire de la semaine · ${vm.postal.uppercase()}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+    BigChoice("Un repas", "5 idées dans ton budget, avec photo", primary = true) { vm.go(Screen.Form(week = false)) }
+    BigChoice("La semaine", "14 repas et la liste d'épicerie", primary = false) { vm.go(Screen.Form(week = true)) }
+    HorizontalDivider(color = c.outlineVariant)
+    ListItem(
+        headlineContent = { Text("Mes recettes", style = MaterialTheme.typography.titleMedium) },
+        trailingContent = { Pill("${vm.mine.size}", c.primaryContainer, c.onPrimaryContainer) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { vm.go(Screen.MyList) },
+    )
 }
 
 @Composable
+private fun BigChoice(title: String, subtitle: String, primary: Boolean, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Card(
+        onClick, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = if (primary) c.primary else c.surfaceContainerLowest,
+            contentColor = if (primary) c.onPrimary else c.onSurface,
+        ),
+        border = if (primary) null else BorderStroke(1.dp, c.outlineVariant),
+    ) {
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = if (primary) c.primaryContainer else c.onSurfaceVariant)
+        }
+    }
+}
+
+/** Pastille arrondie : rabais, filtres, compteurs. */
+@Composable
+private fun Pill(text: String, container: Color, content: Color, modifier: Modifier = Modifier) =
+    Surface(modifier, shape = CircleShape, color = container, contentColor = content) {
+        Text(text, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+
+@Composable
+private fun DealPill(m: Meal) = deals(m)?.let { Pill(it, MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer) }
+
+/** Carte blanche à bordure fine, la surface de base de la charte. */
+@Composable
+private fun PopoteCard(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Card(
+    onClick, modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), content = content,
+)
+
+@Composable
 private fun MyList(vm: MainViewModel) = Column(Modifier.fillMaxSize()) {
-    Text("Mes recettes", style = MaterialTheme.typography.headlineSmall)
-    Text("Elles sont proposées avant les recettes des sites quand elles correspondent.", style = MaterialTheme.typography.bodySmall)
-    Spacer(Modifier.height(8.dp))
+    Text("Mes recettes", style = MaterialTheme.typography.headlineMedium)
+    Text("Elles sont proposées avant les recettes des sites quand elles correspondent.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(16.dp))
     Button({ vm.go(Screen.EditRecipe(null)) }, Modifier.fillMaxWidth()) { Text("Ajouter une recette") }
-    if (vm.mine.isEmpty()) Text("Aucune recette pour l'instant.", Modifier.padding(top = 16.dp))
-    LazyColumn(Modifier.weight(1f)) {
+    if (vm.mine.isEmpty()) Text("Aucune recette pour l'instant.", Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
         items(vm.mine) { r ->
-            ListItem(
-                headlineContent = { Text(r.title) },
-                supportingContent = { Text("${r.ingredients.size} ingrédients" + (r.servings?.let { " · $it portions" } ?: "")) },
-                modifier = Modifier.clickable { vm.go(Screen.EditRecipe(r)) },
-            )
-            HorizontalDivider()
+            PopoteCard({ vm.go(Screen.EditRecipe(r)) }) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(r.title, style = MaterialTheme.typography.titleMedium)
+                    Text("${r.ingredients.size} ingrédients" + (r.servings?.let { " · $it portions" } ?: "") + (r.minutes?.let { " · $it min" } ?: ""),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }
@@ -171,7 +270,7 @@ private fun EditRecipe(recipe: Recipe?, vm: MainViewModel) {
     val valid = title.isNotBlank() && lines(ingredients).isNotEmpty() && servingsN != null && minutesOk
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (recipe == null) "Nouvelle recette" else "Modifier la recette", style = MaterialTheme.typography.headlineSmall)
+        Text(if (recipe == null) "Nouvelle recette" else "Modifier la recette", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Nom") }, singleLine = true)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(servings, { servings = it }, Modifier.weight(1f), label = { Text("Portions") }, isError = servingsN == null,
@@ -192,20 +291,20 @@ private fun EditRecipe(recipe: Recipe?, vm: MainViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Form(week: Boolean, onSubmit: (Preferences) -> Unit) {
+private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> Unit) {
     var people by rememberSaveable { mutableStateOf("2") }
     var budget by rememberSaveable { mutableStateOf(if (week) "150" else "20") }
     var diets by rememberSaveable { mutableStateOf(setOf<Diet>()) }
     var avoid by rememberSaveable { mutableStateOf("") }
     var wish by rememberSaveable { mutableStateOf("") }
     var maxMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
-    var postal by rememberSaveable { mutableStateOf("") }
+    var postal by rememberSaveable { mutableStateOf(savedPostal) }
     val peopleN = people.toIntOrNull()?.takeIf { it in 1..20 }
     val budgetN = budget.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
     val postalOk = postal.isBlank() || Regex("""[A-Za-z]\d[A-Za-z] ?\d[A-Za-z]\d""").matches(postal.trim())
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (week) "Plan de la semaine" else "Repas unique", style = MaterialTheme.typography.headlineSmall)
+        Text(if (week) "La semaine" else "Un repas", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(people, { people = it }, Modifier.fillMaxWidth(), label = { Text("Nombre de personnes") },
             isError = peopleN == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
         OutlinedTextField(budget, { budget = it }, Modifier.fillMaxWidth(),
@@ -213,13 +312,13 @@ private fun Form(week: Boolean, onSubmit: (Preferences) -> Unit) {
             isError = budgetN == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
         OutlinedTextField(postal, { postal = it }, Modifier.fillMaxWidth(), label = { Text("Code postal (prix de la circulaire SuperC)") },
             isError = !postalOk, supportingText = { Text("Facultatif : sans code postal, les prix sont estimés.") }, singleLine = true)
-        Text("Préférences alimentaires")
+        Text("Préférences alimentaires", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Diet.entries.forEach { d ->
                 FilterChip(d in diets, { diets = if (d in diets) diets - d else diets + d }, { Text(d.label) })
             }
         }
-        Text("Temps de préparation maximum")
+        Text("Temps de préparation maximum", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(30, 60, null).forEach { m ->
                 FilterChip(maxMinutes == m, { maxMinutes = m }, { Text(m?.let { "$it min" } ?: "Peu importe") })
@@ -229,49 +328,54 @@ private fun Form(week: Boolean, onSubmit: (Preferences) -> Unit) {
         OutlinedTextField(wish, { wish = it }, Modifier.fillMaxWidth(), label = { Text("Une envie ? (ex. : poulet, mexicain)") }, singleLine = true)
         Button(
             { onSubmit(Preferences(peopleN!!, budgetN!!, diets, avoid.split(',').map { it.trim() }.filter { it.isNotEmpty() }, maxMinutes, wish, postal.trim())) },
-            Modifier.fillMaxWidth(), enabled = peopleN != null && budgetN != null && postalOk,
-        ) { Text("Générer") }
+            Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = peopleN != null && budgetN != null && postalOk,
+        ) { Text("Générer", style = MaterialTheme.typography.titleMedium) }
     }
 }
 
 @Composable
 private fun WeekPlan(s: Screen.Week, vm: MainViewModel) = Column(Modifier.fillMaxSize()) {
     val total = s.meals.sumOf { it.cost }
-    Text("Votre semaine", style = MaterialTheme.typography.headlineSmall)
+    Text("Votre semaine", style = MaterialTheme.typography.headlineMedium)
     Text("Total estimé : ${total.money()} / budget ${s.prefs.budget.money()}",
         color = if (total > s.prefs.budget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
     if (s.meals.size < 14) Text("${14 - s.meals.size} repas n'ont pas pu être trouvés.", color = MaterialTheme.colorScheme.error)
     Spacer(Modifier.height(8.dp))
-    Button({ vm.go(Screen.Shopping(s.meals)) }, Modifier.fillMaxWidth()) { Text("Liste d'épicerie") }
-    LazyColumn(Modifier.weight(1f)) {
+    Button({ vm.go(Screen.Shopping(s.meals)) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Liste d'épicerie", style = MaterialTheme.typography.titleMedium) }
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
         items(s.meals) { m ->
-            ListItem(
-                overlineContent = { Text(m.label) },
-                headlineContent = { Text(m.recipe.title) },
-                supportingContent = deals(m)?.let { { Text(it) } },
-                trailingContent = { Text(m.cost.money()) },
-                modifier = Modifier.clickable { vm.go(Screen.Detail(m)) },
-            )
-            HorizontalDivider()
+            PopoteCard({ vm.go(Screen.Detail(m)) }) {
+                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(m.label.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(m.recipe.title, style = MaterialTheme.typography.titleMedium)
+                        DealPill(m)
+                    }
+                    Text(m.cost.money(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun Options(s: Screen.Options, vm: MainViewModel) = Column(Modifier.fillMaxSize()) {
-    Text("Choisissez votre repas", style = MaterialTheme.typography.headlineSmall)
-    Text("Budget : ${s.prefs.budget.money()} pour ${s.prefs.people} personne(s)")
-    Spacer(Modifier.height(8.dp))
-    Button({ vm.back(); vm.generate(s.prefs, false, s.seen) }, Modifier.fillMaxWidth()) { Text("5 autres idées") }
+    Text("5 idées pour ce soir", style = MaterialTheme.typography.headlineMedium)
+    Text("Budget ${s.prefs.budget.money()} · ${s.prefs.people} personne(s)", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(12.dp))
+    OutlinedButton({ vm.back(); vm.generate(s.prefs, false, s.seen) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)) { Text("5 autres idées") }
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
         items(s.meals) { m ->
-            Card({ vm.go(Screen.Detail(m)) }, Modifier.fillMaxWidth()) {
+            PopoteCard({ vm.go(Screen.Detail(m)) }) {
                 RemoteImage(m.recipe.image, m.recipe.title, Modifier.fillMaxWidth().height(160.dp))
-                Column(Modifier.padding(12.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(m.recipe.title, style = MaterialTheme.typography.titleMedium)
-                    Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, m.cost.money(), host(m.recipe.url)).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall)
-                    deals(m)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, m.cost.money(), host(m.recipe.url)).joinToString(" · "),
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        DealPill(m)
+                    }
                 }
             }
         }
@@ -295,52 +399,76 @@ private fun MealDetail(m: Meal) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             RemoteImage(m.recipe.image, m.recipe.title, Modifier.fillMaxWidth().height(220.dp))
-            Text(m.recipe.title, style = MaterialTheme.typography.headlineSmall)
-            Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, "Coût estimé : ${m.cost.money()}").joinToString(" · "))
+            Text(m.recipe.title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 12.dp))
+            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                m.recipe.minutes?.let { Pill("$it min", MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface) }
+                Pill(m.cost.money(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                DealPill(m)
+            }
             if (!MyRecipes.isMine(m.recipe.url)) TextButton({ uri.openUri(m.recipe.url) }) { Text("Voir la recette sur ${host(m.recipe.url)}") }
             if (m.ingredients.any { it.product?.estimated == true })
-                Text("* prix estimé : produit absent de la circulaire SuperC de la semaine", style = MaterialTheme.typography.bodySmall)
-            Text("Ingrédients", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                Text("* prix estimé : produit absent de la circulaire Super C de la semaine",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("INGRÉDIENTS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp))
         }
         items(m.ingredients) { ing ->
-            Row(Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(Ingredients.scale(ing.line, m.scale))
-                    ing.product?.takeUnless { it.estimated }?.let { p ->
-                        Text("Circulaire SuperC : ${p.name}", style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.clickable(enabled = p.url != null) { p.url?.let(uri::openUri) })
-                    }
+            val p = ing.product
+            val deal = p != null && !p.estimated
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(Ingredients.scale(ing.line, m.scale), style = MaterialTheme.typography.bodyLarge)
+                    Text(when {
+                        ing.pantry -> "Garde-manger"
+                        deal -> "En circulaire · ${p!!.name}"
+                        p != null -> "Prix estimé"
+                        else -> ""
+                    }, style = MaterialTheme.typography.labelMedium,
+                        color = if (deal) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val p = ing.product
                 Text(when {
-                    ing.pantry -> "garde-manger"
-                    p == null -> ""
+                    ing.pantry || p == null -> "–"
                     else -> p.price.money() + if (p.estimated) "*" else ""
-                }, style = MaterialTheme.typography.bodySmall)
+                }, style = MaterialTheme.typography.titleSmall,
+                    color = if (deal) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        item {
+            Text("PRÉPARATION", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp))
+        }
+        items(m.recipe.steps.withIndex().toList()) { (i, step) ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${i + 1}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(step, style = MaterialTheme.typography.bodyLarge)
             }
         }
-        item { Text("Préparation", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
-        items(m.recipe.steps.withIndex().toList()) { (i, step) -> Text("${i + 1}. $step") }
     }
 }
 
 @Composable
 private fun Shopping(meals: List<Meal>) {
     val list = remember(meals) { Planner.shoppingList(meals) }
-    Text("Liste d'épicerie SuperC", style = MaterialTheme.typography.headlineSmall)
-    Text("À l'achat (un emballage par produit) : ${list.sumOf { it.first.price }.money()}", fontWeight = FontWeight.Bold)
-    LazyColumn {
+    Text("Liste d'épicerie", style = MaterialTheme.typography.headlineMedium)
+    Text("À l'achat chez Super C (un emballage par produit) : ${list.sumOf { it.first.price }.money()}",
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
         items(list) { (p, lines) ->
             ListItem(
-                headlineContent = { Text(p.name + if (p.estimated) " *" else "") },
-                supportingContent = { Text(lines.joinToString("\n")) },
-                trailingContent = { Text(p.price.money()) },
+                headlineContent = { Text(p.name + if (p.estimated) " *" else "", style = MaterialTheme.typography.titleSmall) },
+                supportingContent = { Text(lines.joinToString("\n"), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                trailingContent = {
+                    Text(p.price.money(), style = MaterialTheme.typography.titleSmall,
+                        color = if (p.estimated) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.tertiary)
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             )
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
     }
 }
 
-private fun deals(m: Meal) = m.deals.takeIf { it > 0 }?.let { "$it ingrédient${if (it > 1) "s" else ""} en rabais cette semaine" }
+private fun deals(m: Meal) = m.deals.takeIf { it > 0 }?.let { "$it en rabais" }
 
 private fun host(url: String) = if (MyRecipes.isMine(url)) "Mes recettes" else runCatching { java.net.URI(url).host.removePrefix("www.") }.getOrDefault(url)
