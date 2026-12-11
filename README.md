@@ -23,9 +23,10 @@ temps maximum, ingrédients à éviter et une envie facultative.
 - **Rabais d'abord** : les aliments principaux en circulaire (poulet, saumon, champignons…) sont cherchés
   avant les thèmes habituels, et entre deux recettes dans le budget, celle qui a le plus d'ingrédients en
   rabais gagne.
-- **Prix** : chaque ingrédient est cherché dans la circulaire Super C de la semaine pour le code postal
-  donné, lue via Flipp (superc.ca bloque les programmes). Si l'ingrédient n'y est pas, ou sans code postal,
-  un prix moyen estimé est affiché avec un `*`.
+- **Prix** : les circulaires de la semaine de Super C, Maxi, IGA, Metro, Walmart et Provigo pour le code postal
+  donné, lues via Flipp (superc.ca bloque les programmes). Un repas est acheté dans une seule épicerie, celle où
+  il coûte le moins; en mode semaine, toute la semaine dans la même. Si l'ingrédient n'est pas dans la
+  circulaire, ou sans code postal, un prix moyen estimé est affiché avec un `*`.
   Le sel, le poivre, l'huile et l'eau comptent comme garde-manger et ne sont pas facturés.
 - **Calories et protéines** : par portion, celles publiées par le site quand il y en a (Marmiton), sinon
   estimées à partir des ingrédients (quantités converties en grammes × table d'aliments courants, `Nutrition.kt`).
@@ -41,7 +42,7 @@ téléphone. Couleurs, typo et formes : `app/src/main/java/com/foodcreator/app/T
 
 ## Structure
 
-- `core/` : logique en Kotlin pur (recettes, prix SuperC, filtres alimentaires, planification), avec tests.
+- `core/` : logique en Kotlin pur (recettes, prix des circulaires, filtres alimentaires, planification), avec tests.
 - `app/` : interface Android (Jetpack Compose).
 
 ## Compiler
@@ -57,6 +58,6 @@ et le publie en Release :
 ## Limites connues
 
 - Les adresses de recherche des sites de recettes sont dans `core/src/main/kotlin/com/foodcreator/core/Recipes.kt`.
-- Les prix viennent d'une API Flipp publique mais non documentée (`SuperC.kt`) : elle peut changer sans préavis.
+- Les prix viennent d'une API Flipp publique mais non documentée (`Flipp.kt`) : elle peut changer sans préavis.
   Seuls les produits en circulaire ont un vrai prix (quelques centaines par semaine); un prix au lb est pris tel quel.
 - Le filtre alimentaire repose sur des mots-clés : en cas d'allergie grave, relisez la recette.

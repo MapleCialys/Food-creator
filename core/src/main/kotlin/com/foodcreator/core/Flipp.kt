@@ -5,16 +5,33 @@ import org.json.JSONObject
 import kotlin.random.Random
 
 /**
- * Prix de la circulaire Super C de la semaine, via Flipp (superc.ca bloque les programmes avec Cloudflare).
+ * Prix des circulaires de la semaine des épiceries [merchants], via Flipp (superc.ca et d'autres bloquent les programmes).
  * Un ingrédient absent de la circulaire, ou sans code postal, reçoit un prix moyen estimé marqué comme tel.
  */
 // shortcut: API publique non documentée de Flipp, sans clé; si elle change, tout retombe sur les prix estimés.
-class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSource {
-    override val storeName = "SuperC"
+class FlippPrices(
+    override val stores: List<String> = STORES,
+    private val fetch: (String) -> String = Http::text,
+) : PriceSource {
+    override val storeName = stores.joinToString(", ")
     private val flyers = HashMap<String, List<Product>>()
 
-    override fun find(keyword: String, postalCode: String): Product? =
-        Ingredients.queries(keyword).firstNotNullOfOrNull { q -> match(items(postalCode), q, foods(keyword)) } ?: Fallback.estimate(keyword)
+    /** Le moins cher, toutes épiceries confondues. */
+    override fun find(keyword: String, postalCode: String): Product? = find(keyword, postalCode, null)
+
+    // Chaque repas est prix dans les 6 épiceries : réponses et noms normalisés gardés pour ne pas tout refaire.
+    private val found = java.util.concurrent.ConcurrentHashMap<String, Product>()
+    private val names = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    override fun find(keyword: String, postalCode: String, store: String?): Product? {
+        val all = items(postalCode)
+        if (all.isEmpty()) return Fallback.estimate(keyword) // hors ligne : pas gardé, on réessaiera
+        return found.getOrPut("$postalCode\n$store\n$keyword") {
+            val items = all.filter { store == null || it.store == store }
+            val norm = { s: String -> names.getOrPut(s) { Ingredients.normalize(s) } }
+            Ingredients.queries(keyword).firstNotNullOfOrNull { q -> match(items, q, foods(keyword), norm) } ?: Fallback.estimate(keyword)
+        }
+    }
 
     override fun deals(postalCode: String) = items(postalCode)
 
@@ -26,8 +43,11 @@ class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSo
         return synchronized(flyers) {
             flyers[code] ?: runCatching {
                 val sid = (1..16).joinToString("") { Random.nextInt(10).toString() }
-                flyerIds(fetch("$API/data?locale=fr&postal_code=$code&sid=$sid"))
-                    .flatMap { parseItems(fetch("$API/flyers/$it/flyer_items?locale=fr&sid=$sid")) }
+                // Une circulaire illisible est sautée : les autres épiceries gardent leurs prix.
+                // Téléchargées en parallèle : une douzaine de circulaires, dont celle de Walmart, très longue.
+                flyerIds(fetch("$API/data?locale=fr&postal_code=$code&sid=$sid"), stores).parallelStream().map { (id, store) ->
+                    runCatching { parseItems(fetch("$API/flyers/$id/flyer_items?locale=fr&sid=$sid"), store) }.getOrDefault(emptyList())
+                }.collect(java.util.stream.Collectors.toList()).flatten().takeIf { it.isNotEmpty() }!!
             }.getOrNull()?.also { flyers[code] = it } ?: emptyList()
         }
     }
@@ -35,17 +55,19 @@ class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSo
     companion object {
         const val API = "https://flyers-ng.flippback.com/api/flipp"
         private val POSTAL = Regex("""[A-Z]\d[A-Z]\d[A-Z]\d""")
+        /** Noms des épiceries tels que Flipp les écrit. */
+        val STORES = listOf("Super C", "Maxi", "IGA", "Metro", "Walmart", "Provigo")
 
-        /** Circulaires d'épicerie Super C dans la réponse de /data. */
-        fun flyerIds(json: String): List<Long> = JSONObject(json).optJSONArray("flyers").objects()
-            .filter { it.optString("merchant").equals("Super C", ignoreCase = true) && "Groceries" in it.optJSONArray("categories").strings() }
-            .map { it.getLong("id") }
+        /** Circulaires d'épicerie des [stores] dans la réponse de /data : (id, épicerie). */
+        fun flyerIds(json: String, stores: List<String> = STORES): List<Pair<Long, String>> = JSONObject(json).optJSONArray("flyers").objects()
+            .filter { "Groceries" in it.optJSONArray("categories").strings() }
+            .mapNotNull { o -> stores.firstOrNull { it.equals(o.optString("merchant"), ignoreCase = true) }?.let { o.getLong("id") to it } }
 
         /** « bleuets | blueberries » à 3,99 → Product("bleuets", 3.99). Les articles sans prix (« 2 pour 5 $ ») sont ignorés. */
-        fun parseItems(json: String): List<Product> = JSONArray(json).objects().mapNotNull { o ->
+        fun parseItems(json: String, store: String = ""): List<Product> = JSONArray(json).objects().mapNotNull { o ->
             val price = o.optDouble("price").takeIf { it > 0 } ?: return@mapNotNull null
             val name = o.optString("name").substringBefore(" | ").trim().ifEmpty { return@mapNotNull null }
-            Product(name, price, null)
+            Product(name, price, null, store = store)
         }
 
         /**
@@ -53,15 +75,19 @@ class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSo
          * tous les aliments [needed] de l'ingrédient complet (« côtes de dos de porc » ne remplace pas des côtes de veau).
          */
         // shortcut: « lait » trouve encore « lait coco » et un prix au lb est pris tel quel; passer aux catégories Flipp si ça gêne.
-        fun match(items: List<Product>, query: String, needed: Set<String> = foods(query)): Product? {
+        fun match(items: List<Product>, query: String, needed: Set<String> = foods(query), normalize: (String) -> String = Ingredients::normalize): Product? {
             val start = Regex("""^${Regex.escape(query)}s?(?!\p{L})""")
-            return items.filter { val n = Ingredients.normalize(it.name); start.containsMatchIn(n) && foods(n).containsAll(needed) }
+            return items.filter { val n = normalize(it.name); start.containsMatchIn(n) && foods(n).containsAll(needed) }
                 .minByOrNull { it.price }
         }
 
         /** Aliments connus nommés dans un texte normalisé. */
-        fun foods(text: String): Set<String> =
-            (Fallback.FOODS + Planner.MAIN).filter { Regex("""(?<!\p{L})${Regex.escape(it)}s?(?!\p{L})""").containsMatchIn(text) }.toSet()
+        fun foods(text: String): Set<String> = FOOD_PATTERNS.filter { it.second.containsMatchIn(text) }.mapTo(HashSet()) { it.first }
+
+        /** Compilées une fois : foods() est appelé pour des milliers d'articles. */
+        private val FOOD_PATTERNS by lazy {
+            (Fallback.FOODS + Planner.MAIN).distinct().map { it to Regex("""(?<!\p{L})${Regex.escape(it)}s?(?!\p{L})""") }
+        }
 
         private fun JSONArray?.objects() = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
         private fun JSONArray?.strings() = if (this == null) emptyList() else (0 until length()).map { optString(it) }
@@ -69,7 +95,7 @@ class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSo
 }
 
 object Fallback {
-    // shortcut: prix moyens approximatifs d'une épicerie à escompte au Québec (2026); à remplacer si SuperC expose une API.
+    // shortcut: prix moyens approximatifs d'une épicerie à escompte au Québec (2026); à remplacer si une épicerie expose une API.
     private val PRICES = linkedMapOf(
         "poulet" to 12.0, "boeuf" to 11.0, "porc" to 8.0, "veau" to 14.0, "agneau" to 16.0, "dinde" to 10.0, "jambon" to 5.0,
         "bacon" to 6.5, "saucisse" to 7.0, "saumon" to 14.0, "crevette" to 13.0, "thon" to 2.0, "poisson" to 10.0, "tofu" to 3.5,

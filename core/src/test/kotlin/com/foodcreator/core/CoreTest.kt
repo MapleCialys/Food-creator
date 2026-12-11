@@ -83,21 +83,31 @@ class CoreTest {
         {"name":"pâte de tomates | tomato paste","price":1.25},
         {"name":"fromage 2 pour","price":null}]"""
 
-    @Test fun readsSuperCFlyerFromFlipp() {
-        assertEquals(listOf(1L), SuperCPrices.flyerIds(flippData))
-        val items = SuperCPrices.parseItems(flippItems)
+    @Test fun readsFlyersFromFlipp() {
+        assertEquals(listOf(1L to "Super C", 2L to "Maxi"), FlippPrices.flyerIds(flippData))
+        val items = FlippPrices.parseItems(flippItems)
         assertEquals(5, items.size)
         assertEquals("poitrines de poulet", items[0].name)
-        assertEquals(5.49, SuperCPrices.match(items, "lait")!!.price) // pas la laitue
-        assertEquals(null, SuperCPrices.match(items, "tomates")) // pas la pâte de tomates
-        assertEquals(null, SuperCPrices.match(items, "poulet")) // ni le bouillon de poulet
-        assertEquals(null, SuperCPrices.match(items, "poitrines", needed = setOf("poulet", "dinde"))) // poitrines de dinde : pas de poulet
+        assertEquals(5.49, FlippPrices.match(items, "lait")!!.price) // pas la laitue
+        assertEquals(null, FlippPrices.match(items, "tomates")) // pas la pâte de tomates
+        assertEquals(null, FlippPrices.match(items, "poulet")) // ni le bouillon de poulet
+        assertEquals(null, FlippPrices.match(items, "poitrines", needed = setOf("poulet", "dinde"))) // poitrines de dinde : pas de poulet
 
         val urls = mutableListOf<String>()
-        val prices = SuperCPrices { url -> urls += url; if ("/data?" in url) flippData else flippItems }
-        assertEquals(9.99, prices.find("poitrines de poulet", "h2x 1y4")!!.price)
+        // Maxi vend le poulet moins cher que Super C.
+        val prices = FlippPrices { url -> urls += url; when { "/data?" in url -> flippData; "/flyers/2/" in url -> flippItems.replace("9.99", "8.49"); else -> flippItems } }
+        assertEquals(8.49, prices.find("poitrines de poulet", "h2x 1y4")!!.price)
+        assertEquals(9.99, prices.find("poitrines de poulet", "H2X1Y4", "Super C")!!.price)
+        assertEquals("Super C", prices.find("poitrines de poulet", "H2X1Y4", "Super C")!!.store)
         assertTrue(prices.find("lentilles", "H2X1Y4")!!.estimated)
-        assertEquals(2, urls.size) // circulaire lue une seule fois
+        assertEquals(3, urls.size) // circulaires lues une seule fois
+
+        // Un repas est acheté dans une seule épicerie : la moins chère.
+        val r = Recipe("Poulet", "u", 4, 20, listOf("500 g de poitrines de poulet", "250 ml de lait"), emptyList(), null)
+        val meal = Planner(FakeRecipes(), prices).price(r, "Idée", 4, "H2X1Y4")
+        assertEquals("Maxi", meal.store)
+        assertEquals(8.49 + 5.49, meal.cost, 0.001)
+        assertEquals(listOf("Maxi"), Planner(FakeRecipes(), prices).oneStore(listOf(meal), Preferences(4, 50.0, postalCode = "H2X1Y4")).map { it.store })
         assertTrue("postal_code=H2X1Y4" in urls[0])
     }
 
@@ -214,10 +224,10 @@ class CoreTest {
         assertEquals(r.nutrition, MyRecipes().also { it.save(r.copy(url = "")) }.let { MyRecipes(it.toJson()) }.list().single().nutrition)
     }
 
-    @Test fun superCFallsBackToEstimate() {
-        val offline = SuperCPrices { error("hors ligne") }
+    @Test fun flippFallsBackToEstimate() {
+        val offline = FlippPrices { error("hors ligne") }
         assertTrue(offline.find("poitrines de poulet", "H2X1Y4")!!.estimated)
-        val p = SuperCPrices { error("pas d'appel sans code postal") }.find("poitrines de poulet", "")!!
+        val p = FlippPrices { error("pas d'appel sans code postal") }.find("poitrines de poulet", "")!!
         assertTrue(p.estimated)
         assertEquals(12.0, p.price)
     }

@@ -83,7 +83,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val file = app.filesDir.resolve("mes-recettes.json")
     private val myRecipes = MyRecipes(runCatching { file.readText() }.getOrDefault("[]"))
     private val settings = app.getSharedPreferences("popote", Context.MODE_PRIVATE)
-    private val prices = SuperCPrices()
+    private val prices = FlippPrices()
     private val journal = RecipeJournal(settings.getString("carnet", "[]") ?: "[]")
     private val planner = Planner(CombinedRecipes(listOf(myRecipes, WebRecipes())), prices, journal = journal)
     /** Favoris, recettes choisies et notes. */
@@ -122,7 +122,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadDeals() {
         val code = postal.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
-            deals = withContext(Dispatchers.IO) { prices.deals(code) }.filter { SuperCPrices.foods(Ingredients.normalize(it.name)).isNotEmpty() }
+            deals = withContext(Dispatchers.IO) { prices.deals(code) }.filter { FlippPrices.foods(Ingredients.normalize(it.name)).isNotEmpty() }
         }
     }
 
@@ -237,11 +237,11 @@ private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize().verticalScro
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val deals = vm.deals
             when {
-                vm.postal.isBlank() -> Text("Entre ton code postal dans « Un repas » ou « La semaine » pour voir les rabais de ta succursale Super C.")
-                deals == null -> Text("Lecture de la circulaire Super C…")
-                deals.isEmpty() -> Text("Circulaire Super C indisponible pour le moment : les prix seront estimés.")
+                vm.postal.isBlank() -> Text("Entre ton code postal dans « Un repas » ou « La semaine » pour voir les rabais de tes épiceries.")
+                deals == null -> Text("Lecture des circulaires…")
+                deals.isEmpty() -> Text("Circulaires indisponibles pour le moment : les prix seront estimés.")
                 else -> {
-                    Text("${deals.size} aliments en rabais chez Super C", style = MaterialTheme.typography.titleMedium)
+                    Text("${deals.size} aliments en rabais dans ${deals.map { it.store }.distinct().size} épiceries", style = MaterialTheme.typography.titleMedium)
                     val main = deals.filter { d -> Planner.MAIN.any { it in Ingredients.normalize(d.name) } }.ifEmpty { deals }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         main.take(3).forEach { d ->
@@ -412,7 +412,7 @@ private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> 
         OutlinedTextField(budget, { budget = it }, Modifier.fillMaxWidth(),
             label = { Text(if (week) "Budget pour la semaine ($)" else "Budget pour le repas ($)") },
             isError = budgetN == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-        OutlinedTextField(postal, { postal = it }, Modifier.fillMaxWidth(), label = { Text("Code postal (prix de la circulaire SuperC)") },
+        OutlinedTextField(postal, { postal = it }, Modifier.fillMaxWidth(), label = { Text("Code postal (prix des circulaires)") },
             isError = !postalOk, supportingText = { Text("Facultatif : sans code postal, les prix sont estimés.") }, singleLine = true)
         Text("Préférences alimentaires", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -479,6 +479,9 @@ private fun WeekPlan(s: Screen.Week, vm: MainViewModel) = Column(Modifier.fillMa
     Text("Votre semaine", style = MaterialTheme.typography.headlineMedium)
     Text("Total estimé : ${total.money()} / budget ${s.prefs.budget.money()}",
         color = if (total > s.prefs.budget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+    s.meals.firstOrNull()?.store?.takeIf { it.isNotEmpty() }?.let {
+        Text("Tout chez $it, l'épicerie la moins chère cette semaine", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    }
     if (s.meals.size < 14) Text("${14 - s.meals.size} repas n'ont pas pu être trouvés.", color = MaterialTheme.colorScheme.error)
     Spacer(Modifier.height(8.dp))
     Button({ vm.go(Screen.Shopping(s.meals)) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Liste d'épicerie", style = MaterialTheme.typography.titleMedium) }
@@ -528,7 +531,7 @@ private fun Options(s: Screen.Options, vm: MainViewModel) = Column(Modifier.fill
                         FavoriteButton(m.recipe, vm)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, m.cost.money(), host(m.recipe.url)).joinToString(" · "),
+                        Text(listOfNotNull(m.recipe.minutes?.let { "$it min" }, m.cost.money(), m.store.takeIf { it.isNotEmpty() }?.let { "chez $it" }, host(m.recipe.url)).joinToString(" · "),
                             Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         DealPill(m)
                     }
@@ -565,6 +568,7 @@ private fun MealDetail(m: Meal, vm: MainViewModel) {
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 m.recipe.minutes?.let { Pill("$it min", MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface) }
                 Pill(m.cost.money(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                if (m.store.isNotEmpty()) Pill("chez ${m.store}", MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface)
                 DealPill(m)
             }
             m.nutrition?.let { n ->
@@ -587,7 +591,7 @@ private fun MealDetail(m: Meal, vm: MainViewModel) {
             }
             if (!MyRecipes.isMine(m.recipe.url)) TextButton({ uri.openUri(m.recipe.url) }) { Text("Voir la recette sur ${host(m.recipe.url)}") }
             if (m.ingredients.any { it.product?.estimated == true })
-                Text("* prix estimé : produit absent de la circulaire Super C de la semaine",
+                Text("* prix estimé : produit absent de la circulaire ${m.store.ifEmpty { "de la semaine" }}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("INGRÉDIENTS", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -724,7 +728,7 @@ private fun Groceries(vm: MainViewModel) = Column(Modifier.fillMaxSize()) {
 private fun Shopping(meals: List<Meal>) {
     val list = remember(meals) { Planner.shoppingList(meals) }
     Text("Liste d'épicerie", style = MaterialTheme.typography.headlineMedium)
-    Text("À l'achat chez Super C (un emballage par produit) : ${list.sumOf { it.first.price }.money()}",
+    Text("À l'achat${meals.firstOrNull()?.store?.takeIf { it.isNotEmpty() }?.let { " chez $it" } ?: ""} (un emballage par produit) : ${list.sumOf { it.first.price }.money()}",
         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
         items(list) { (p, lines) ->

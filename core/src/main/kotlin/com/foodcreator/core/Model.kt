@@ -61,11 +61,12 @@ data class Recipe(
 }
 
 /** Produit à l'épicerie. [estimated] = prix de repli, absent de la circulaire. */
-data class Product(val name: String, val price: Double, val url: String?, val estimated: Boolean = false)
+data class Product(val name: String, val price: Double, val url: String?, val estimated: Boolean = false, val store: String = "")
 
 data class PricedIngredient(val line: String, val product: Product?, val pantry: Boolean)
 
-data class Meal(val label: String, val recipe: Recipe, val ingredients: List<PricedIngredient>, val scale: Double) {
+/** [store] : l'épicerie où tout est acheté; vide sans circulaire (prix estimés). */
+data class Meal(val label: String, val recipe: Recipe, val ingredients: List<PricedIngredient>, val scale: Double, val store: String = "") {
     // shortcut: coût = prix des emballages × portions demandées / portions de la recette, pas de calcul au gramme.
     val cost: Double get() = ingredients.sumOf { it.product?.price ?: 0.0 } * scale
     /** Calories et protéines par portion : celles du site, sinon estimées. */
@@ -82,6 +83,10 @@ interface RecipeProvider {
 interface PriceSource {
     val storeName: String
     fun find(keyword: String, postalCode: String): Product?
+    /** Épiceries comparées; un repas est acheté dans une seule. */
+    val stores: List<String> get() = listOf(storeName)
+    /** Prix dans [store] seulement (null : la moins chère). */
+    fun find(keyword: String, postalCode: String, store: String?): Product? = find(keyword, postalCode)
     /** Produits en rabais cette semaine; vide si l'épicerie n'en publie pas. */
     fun deals(postalCode: String): List<Product> = emptyList()
 }
