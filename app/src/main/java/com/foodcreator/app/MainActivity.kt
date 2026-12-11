@@ -232,6 +232,7 @@ fun App(vm: MainViewModel = viewModel()) {
 @Composable
 private fun TopMenu(vm: MainViewModel) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
     var open by remember { mutableStateOf(false) }
+  Box { // le menu s'ouvre sous le bouton
     IconButton({ open = true }) { Icon(Menu, "Menu") }
     DropdownMenu(open, { open = false }) {
         val left = vm.groceries.count { !it.bought }
@@ -246,6 +247,7 @@ private fun TopMenu(vm: MainViewModel) = Box(Modifier.fillMaxWidth(), contentAli
             DropdownMenuItem({ Text(label) }, { open = false; vm.goFromHome(target) })
         }
     }
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
