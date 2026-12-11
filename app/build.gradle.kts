@@ -15,6 +15,17 @@ android {
         versionCode = 1
         versionName = "0.1"
     }
+    // Clé de test commune (mot de passe Android par défaut) : l'APK compilé par GitHub et celui compilé ailleurs
+    // ont la même signature, donc une mise à jour s'installe par-dessus sans effacer les données de l'app.
+    // Clé de debug seulement : ne jamais s'en servir pour publier sur le Play Store.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

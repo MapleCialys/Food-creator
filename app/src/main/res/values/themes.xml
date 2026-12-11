@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fond">#FBF7F0</color>
+    <color name="basilic">#2F6B4F</color>
+    <!-- Fond de fenêtre au démarrage, avant que Compose dessine : évite un éclair blanc en mode sombre. -->
+    <style name="Theme.Popote" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fond</item>
+    </style>
+</resources>

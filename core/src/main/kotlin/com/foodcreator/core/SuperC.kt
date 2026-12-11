@@ -1,40 +1,70 @@
 package com.foodcreator.core
 
-import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.random.Random
 
 /**
- * Prix SuperC tirés de la recherche des « allées » de superc.ca (même plateforme que metro.ca).
- * Si le site ne répond pas ou ne trouve rien, un prix moyen estimé est utilisé et marqué comme tel.
+ * Prix de la circulaire Super C de la semaine, via Flipp (superc.ca bloque les programmes avec Cloudflare).
+ * Un ingrédient absent de la circulaire, ou sans code postal, reçoit un prix moyen estimé marqué comme tel.
  */
-class SuperCPrices(private val fetch: (String) -> Document = Http::get) : PriceSource {
+// shortcut: API publique non documentée de Flipp, sans clé; si elle change, tout retombe sur les prix estimés.
+class SuperCPrices(private val fetch: (String) -> String = Http::text) : PriceSource {
     override val storeName = "SuperC"
-    private val cache = HashMap<String, Product?>()
+    private val flyers = HashMap<String, List<Product>>()
 
-    override fun find(keyword: String): Product? {
-        synchronized(cache) { if (keyword in cache) return cache[keyword] }
-        val found = Ingredients.queries(keyword).firstNotNullOfOrNull { q ->
-            runCatching { parseSearch(fetch(SEARCH + Http.enc(q))) }.getOrDefault(emptyList()).firstOrNull()
-        } ?: Fallback.estimate(keyword)
-        synchronized(cache) { cache[keyword] = found }
-        return found
+    override fun find(keyword: String, postalCode: String): Product? =
+        Ingredients.queries(keyword).firstNotNullOfOrNull { q -> match(items(postalCode), q, foods(keyword)) } ?: Fallback.estimate(keyword)
+
+    override fun deals(postalCode: String) = items(postalCode)
+
+    /** Produits de la circulaire, lus une fois par code postal. Hors ligne : liste vide, et on réessaie au prochain appel. */
+    private fun items(postalCode: String): List<Product> {
+        val code = postalCode.uppercase().filter { it.isLetterOrDigit() }
+        if (!POSTAL.matches(code)) return emptyList()
+        // Verrou pendant le téléchargement : les repas cherchés en parallèle attendent la même circulaire.
+        return synchronized(flyers) {
+            flyers[code] ?: runCatching {
+                val sid = (1..16).joinToString("") { Random.nextInt(10).toString() }
+                flyerIds(fetch("$API/data?locale=fr&postal_code=$code&sid=$sid"))
+                    .flatMap { parseItems(fetch("$API/flyers/$it/flyer_items?locale=fr&sid=$sid")) }
+            }.getOrNull()?.also { flyers[code] = it } ?: emptyList()
+        }
     }
 
     companion object {
-        const val SEARCH = "https://www.superc.ca/allees/recherche?filter="
-        private val PRICE = Regex("""(\d+)[.,](\d{2})""")
+        const val API = "https://flyers-ng.flippback.com/api/flipp"
+        private val POSTAL = Regex("""[A-Z]\d[A-Z]\d[A-Z]\d""")
 
-        fun parseSearch(doc: Document): List<Product> = doc.select("[data-product-code]").mapNotNull(::tile)
+        /** Circulaires d'épicerie Super C dans la réponse de /data. */
+        fun flyerIds(json: String): List<Long> = JSONObject(json).optJSONArray("flyers").objects()
+            .filter { it.optString("merchant").equals("Super C", ignoreCase = true) && "Groceries" in it.optJSONArray("categories").strings() }
+            .map { it.getLong("id") }
 
-        private fun tile(e: Element): Product? {
-            val name = listOf(e.selectFirst(".head__brand")?.text(), e.attr("data-product-name").ifBlank { e.selectFirst(".head__title")?.text() },
-                e.selectFirst(".head__unit-details")?.text()).filter { !it.isNullOrBlank() }.joinToString(" ")
-            // Le prix de vente (rabais) apparaît avant le prix régulier sur la tuile.
-            val priceText = e.selectFirst(".pricing__sale-price .price-update, .price-update")?.text() ?: e.text()
-            val price = PRICE.find(priceText)?.let { "${it.groupValues[1]}.${it.groupValues[2]}".toDouble() } ?: return null
-            val url = e.selectFirst("a[href*=/p/]")?.absUrl("href")?.ifBlank { null }
-            return Product(name.ifBlank { return null }, price, url)
+        /** « bleuets | blueberries » à 3,99 → Product("bleuets", 3.99). Les articles sans prix (« 2 pour 5 $ ») sont ignorés. */
+        fun parseItems(json: String): List<Product> = JSONArray(json).objects().mapNotNull { o ->
+            val price = o.optDouble("price").takeIf { it > 0 } ?: return@mapNotNull null
+            val name = o.optString("name").substringBefore(" | ").trim().ifEmpty { return@mapNotNull null }
+            Product(name, price, null)
         }
+
+        /**
+         * Le moins cher des produits qui commencent par [query] (« pâte de tomates » n'est pas des tomates) et qui contiennent
+         * tous les aliments [needed] de l'ingrédient complet (« côtes de dos de porc » ne remplace pas des côtes de veau).
+         */
+        // shortcut: « lait » trouve encore « lait coco » et un prix au lb est pris tel quel; passer aux catégories Flipp si ça gêne.
+        fun match(items: List<Product>, query: String, needed: Set<String> = foods(query)): Product? {
+            val start = Regex("""^${Regex.escape(query)}s?(?!\p{L})""")
+            return items.filter { val n = Ingredients.normalize(it.name); start.containsMatchIn(n) && foods(n).containsAll(needed) }
+                .minByOrNull { it.price }
+        }
+
+        /** Aliments connus nommés dans un texte normalisé. */
+        fun foods(text: String): Set<String> =
+            (Fallback.FOODS + Planner.MAIN).filter { Regex("""(?<!\p{L})${Regex.escape(it)}s?(?!\p{L})""").containsMatchIn(text) }.toSet()
+
+        private fun JSONArray?.objects() = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+        private fun JSONArray?.strings() = if (this == null) emptyList() else (0 until length()).map { optString(it) }
     }
 }
 
@@ -56,6 +86,7 @@ object Fallback {
         "cari" to 3.5, "origan" to 3.5, "thym" to 3.0, "cannelle" to 3.5,
     )
     private const val DEFAULT = 4.0
+    val FOODS: Set<String> get() = PRICES.keys
 
     fun estimate(keyword: String): Product {
         val key = PRICES.keys.firstOrNull { keyword.startsWith(it) } ?: PRICES.keys.firstOrNull { it in keyword }

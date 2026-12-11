@@ -11,7 +11,7 @@ object Ingredients {
     private val UNITS = listOf(
         "c\\. a soupe", "c\\. a the", "c\\. a cafe", "c\\. a s\\.", "c\\. a t\\.", "c\\.a\\.s\\.?", "c\\.a\\.t\\.?", "cs", "cc",
         "cuilleres? a (?:soupe|the|cafe)", "tasses?", "kg", "g", "mg", "ml", "cl", "dl", "l", "lbs?", "oz", "litres?", "grammes?",
-        "gousses?", "boites?", "conserves?", "paquets?", "sachets?", "enveloppes?", "tranches?", "pincees?", "bottes?",
+        "gousses?", "blocs?", "boites?", "conserves?", "paquets?", "sachets?", "enveloppes?", "tranches?", "pincees?", "bottes?",
         "brins?", "branches?", "feuilles?", "morceaux?", "filets?", "pots?", "verres?", "bouquets?", "tiges?", "poignees?",
         "de", "d'", "du", "des", "la", "le", "les", "l'", "a", "environ", "gros", "grosses?", "petits?", "petites?", "moyens?", "moyennes?",
     )

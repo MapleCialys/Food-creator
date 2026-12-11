@@ -55,17 +55,153 @@ class CoreTest {
         assertFalse(Ingredients.allowed(recipe("1 Coriandre fraîche"), emptySet(), listOf("coriandre")))
     }
 
-    @Test fun parsesSuperCTiles() {
-        val p = SuperCPrices.parseSearch(res("superc-search.html"))
-        assertEquals(1, p.size)
-        assertEquals("Natrel Lait 2 % 2 L", p[0].name)
-        assertEquals(4.99, p[0].price)
-        assertEquals("https://www.superc.ca/allees/produits-laitiers-et-oeufs/lait-2/p/064420010124", p[0].url)
+    private val flippData = """{"flyers":[
+        {"id":1,"merchant":"Super C","categories":["All Flyers","Groceries"]},
+        {"id":2,"merchant":"Maxi","categories":["Groceries"]},
+        {"id":3,"merchant":"Super C","categories":["Pharmacy"]}]}"""
+    private val flippItems = """[
+        {"name":"poitrines de poulet | chicken breasts","price":9.99},
+        {"name":"bouillon de poulet | chicken broth","price":1.99},
+        {"name":"laitue Boston | Boston lettuce","price":2.99},
+        {"name":"lait 2 % Natrel | Natrel 2% milk","price":5.49},
+        {"name":"pâte de tomates | tomato paste","price":1.25},
+        {"name":"fromage 2 pour","price":null}]"""
+
+    @Test fun readsSuperCFlyerFromFlipp() {
+        assertEquals(listOf(1L), SuperCPrices.flyerIds(flippData))
+        val items = SuperCPrices.parseItems(flippItems)
+        assertEquals(5, items.size)
+        assertEquals("poitrines de poulet", items[0].name)
+        assertEquals(5.49, SuperCPrices.match(items, "lait")!!.price) // pas la laitue
+        assertEquals(null, SuperCPrices.match(items, "tomates")) // pas la pâte de tomates
+        assertEquals(null, SuperCPrices.match(items, "poulet")) // ni le bouillon de poulet
+        assertEquals(null, SuperCPrices.match(items, "poitrines", needed = setOf("poulet", "dinde"))) // poitrines de dinde : pas de poulet
+
+        val urls = mutableListOf<String>()
+        val prices = SuperCPrices { url -> urls += url; if ("/data?" in url) flippData else flippItems }
+        assertEquals(9.99, prices.find("poitrines de poulet", "h2x 1y4")!!.price)
+        assertTrue(prices.find("lentilles", "H2X1Y4")!!.estimated)
+        assertEquals(2, urls.size) // circulaire lue une seule fois
+        assertTrue("postal_code=H2X1Y4" in urls[0])
+    }
+
+    @Test fun readsRicardoSearchApi() {
+        val json = """{"status":"success","content":{"results":{"rows":[{"url":"5548-pate-au-poulet-le-meilleur"},{"url":"themes\/sante"}]}}}"""
+        assertEquals(listOf("https://www.ricardocuisine.com/recettes/5548-pate-au-poulet-le-meilleur"), RecipeSite.ricardoLinks(json))
+        assertEquals(listOf("Ricardo", "Marmiton"), RecipeSite.DEFAULTS.map { it.name })
+    }
+
+    @Test fun myRecipesSaveSearchAndReload() {
+        val mine = MyRecipes()
+        val a = mine.save(Recipe("Pâté chinois de maman", "", 6, 45, listOf("1 lb de boeuf haché", "1 boîte de maïs"), listOf("Monter."), null))
+        val b = mine.save(Recipe("Soupe", "", null, null, listOf("2 carottes"), emptyList(), null))
+        assertEquals(listOf("mes-recettes:1", "mes-recettes:2"), listOf(a.url, b.url))
+        assertEquals(listOf(a.url), mine.search("boeuf"))
+        mine.save(a.copy(title = "Pâté chinois"))
+        mine.delete(b.url)
+        val reloaded = MyRecipes(mine.toJson())
+        assertEquals(listOf(a.copy(title = "Pâté chinois")), reloaded.list())
+        assertEquals("mes-recettes:2", reloaded.save(b.copy(url = "")).url)
+    }
+
+    @Test fun prefersRecipesWithFlyerDeals() = runBlocking {
+        // Seul le tofu est en circulaire : entre deux recettes dans le budget, celle au tofu gagne.
+        val prices = object : PriceSource {
+            override val storeName = "Test"
+            override fun find(keyword: String, postalCode: String) = Product(keyword, 3.0, null, estimated = "tofu" !in keyword)
+            override fun deals(postalCode: String) = listOf(Product("tofu ferme Sunrise", 2.5, null))
+        }
+        val options = Planner(FakeRecipes(), prices, Random(3)).options(Preferences(people = 4, budget = 50.0, postalCode = "H2X1Y4"))
+        assertEquals(5, options.size)
+        assertTrue(options.all { it.deals == 1 }, options.map { it.recipe.title }.toString())
+    }
+
+    @Test fun shoppingListTogglesAndReloads() {
+        val r = Recipe("Poulet", "u1", 4, 20, listOf("1 kg de poulet", "1 oignon", "sel"), emptyList(), null)
+        val meal = Planner(FakeRecipes(), FakePrices).price(r, "Idée 1", people = 2)
+        val (poulet, oignon, sel) = meal.ingredients.map { ShoppingList.item(meal, it) }
+        assertEquals("0,5 kg de poulet", poulet.text) // 2 personnes sur 4 portions
+        assertEquals(null, sel.product) // garde-manger
+
+        val list = ShoppingList()
+        list.addAll(listOf(poulet, oignon, sel))
+        list.toggle(sel)
+        assertFalse(sel.key in list)
+        list.addAll(listOf(poulet)) // pas de doublon
+        assertEquals(2, list.list().size)
+        assertEquals(15.0, list.remainingCost()) // poulet 12 + oignon 3
+        list.setBought(poulet.key, true)
+        assertEquals(3.0, list.remainingCost())
+
+        val reloaded = ShoppingList(list.toJson())
+        assertEquals(list.list(), reloaded.list())
+        reloaded.removeBought()
+        assertEquals(listOf(oignon), reloaded.list())
+    }
+
+    @Test fun journalRemembersFavoritesChoicesAndRatings() {
+        val r = Recipe("Saumon miel", "https://ex.com/saumon", 4, 30, listOf("4 filets de saumon", "miel"), listOf("Cuire."), "https://ex.com/s.jpg")
+        val j = RecipeJournal()
+        j.toggleFavorite(r)
+        assertEquals(4, j.score(r.url))
+        assertEquals(listOf(r.url), j.search("saumon"))
+        j.rate(r, 2, now = 1000)
+        assertTrue(j.disliked(r.url))
+        assertEquals(emptyList(), j.search("saumon")) // plus proposée
+        j.rate(r, 5, now = 2000)
+        assertEquals(listOf("saumon"), j.likedFoods())
+
+        val reloaded = RecipeJournal(j.toJson())
+        assertEquals(Saved(r, favorite = true, rating = 5, chosenAt = 1000), reloaded[r.url])
+        reloaded.toggleFavorite(r); reloaded.rate(r, 5, now = 3000) // retire favori et note : reste « choisie »
+        assertEquals(Saved(r, chosenAt = 1000), reloaded[r.url])
+    }
+
+    @Test fun plannerFollowsRatings() = runBlocking {
+        val recipes = FakeRecipes()
+        val journal = RecipeJournal()
+        (1..40).forEach { i -> if (i != 7) journal.rate(recipes.load("u$i")!!, 1, now = 1) } // tout détesté sauf u7
+        val options = Planner(recipes, FakePrices, Random(4), journal).options(Preferences(people = 4, budget = 50.0), count = 2)
+        assertEquals(listOf("u7"), options.map { it.recipe.url })
+
+        val fans = RecipeJournal().apply { rate(recipes.load("u12")!!, 5, now = 1) }
+        val first = Planner(recipes, FakePrices, Random(5), fans).options(Preferences(people = 4, budget = 50.0), count = 1)
+        assertEquals("u12", first.single().recipe.url) // 5 étoiles, essayée en premier
+    }
+
+    @Test fun estimatesCaloriesAndProtein() {
+        // Lignes à la Ricardo (grammes d'abord) et à la Marmiton (pièces, cuillères), 4 portions.
+        val r = Recipe("Poulet curry", "u", 4, 30, listOf(
+            "600 g\t(1 ⅓ lb) de poitrines de poulet, en cubes", "2 oignons, hachés", "250 ml (1 tasse) de lait de coco",
+            "1 tasse de riz", "2 c. à soupe d'huile d'olive", "Sel et poivre",
+        ), emptyList(), null)
+        val n = Nutrition.estimate(r)!!
+        // poulet 720 + oignons 120 + coco 500 + riz 900 + huile 265 = 2505 kcal / 4; protéines 135 + 3,3 + 5 + 17,5 = 160,8 / 4
+        assertEquals(626, n.kcal)
+        assertEquals(40, n.protein)
+        assertEquals(null, n.source)
+        // Trop d'ingrédients inconnus : pas d'estimation plutôt qu'un chiffre trompeur.
+        assertEquals(null, Nutrition.estimate(r.copy(ingredients = listOf("1 kg de poulet", "1 truc mystère", "2 machins", "3 bidules"))))
+        // Le nom principal d'abord : 8 pilons (880 g), pas 8 poulets entiers; lentilles sèches vs en conserve.
+        val one = { line: String -> Nutrition.estimate(r.copy(servings = 1, ingredients = listOf(line)))!! }
+        assertEquals(1496, one("8 pilons de poulet avec os et peau").kcal)
+        assertEquals(560, one("160 g de lentilles du Puy sèches").kcal)
+        assertEquals(626, one("1 boîte de 540 ml de lentilles, rincées et égouttées").kcal)
+        assertEquals(3000, one("1 rôti de boeuf de 1,5 kg").kcal)
+    }
+
+    @Test fun readsSiteNutrition() {
+        val html = """<script type="application/ld+json">{"@type":"Recipe","name":"Filet de poulet au curry","recipeYield":"4 personnes",
+            "recipeIngredient":["4 filets de poulet"],"nutrition":{"@type":"NutritionInformation","calories":"325 calories","proteinContent":"50 g"}}</script>"""
+        val r = JsonLd.parseRecipe(Jsoup.parse(html), "https://www.marmiton.org/recettes/recette_x.aspx")!!
+        assertEquals(NutritionFacts(325, 50, "marmiton.org"), r.nutrition)
+        assertEquals(r.nutrition, MyRecipes().also { it.save(r.copy(url = "")) }.let { MyRecipes(it.toJson()) }.list().single().nutrition)
     }
 
     @Test fun superCFallsBackToEstimate() {
-        val prices = SuperCPrices { error("hors ligne") }
-        val p = prices.find("poitrines de poulet")!!
+        val offline = SuperCPrices { error("hors ligne") }
+        assertTrue(offline.find("poitrines de poulet", "H2X1Y4")!!.estimated)
+        val p = SuperCPrices { error("pas d'appel sans code postal") }.find("poitrines de poulet", "")!!
         assertTrue(p.estimated)
         assertEquals(12.0, p.price)
     }
@@ -81,7 +217,7 @@ class CoreTest {
 
     private object FakePrices : PriceSource {
         override val storeName = "Test"
-        override fun find(keyword: String) = Product(keyword, if ("poulet" in keyword) 12.0 else 3.0, null)
+        override fun find(keyword: String, postalCode: String) = Product(keyword, if ("poulet" in keyword) 12.0 else 3.0, null)
     }
 
     @Test fun plansWeekWithinDietAndWithoutDuplicates() = runBlocking {
@@ -92,7 +228,7 @@ class CoreTest {
         assertTrue(week.all { m -> m.ingredients.none { "poulet" in it.line } })
         // tofu 3 $ + oignon 3 $, pour 2 personnes sur 4 portions
         assertEquals(3.0, week.first().cost)
-        assertEquals(listOf("bloc de tofu", "oignon"), Planner.shoppingList(week).map { it.first.name })
+        assertEquals(listOf("oignon", "tofu"), Planner.shoppingList(week).map { it.first.name })
     }
 
     @Test fun fiveDistinctOptionsWithinBudget() = runBlocking {
