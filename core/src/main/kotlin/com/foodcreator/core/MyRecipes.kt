@@ -38,6 +38,7 @@ class MyRecipes(json: String = "[]") : RecipeProvider {
 
 internal fun recipeToJson(r: Recipe): JSONObject = JSONObject().put("title", r.title).put("url", r.url).put("servings", r.servings)
     .put("minutes", r.minutes).put("ingredients", JSONArray(r.ingredients)).put("steps", JSONArray(r.steps)).put("image", r.image)
+    .put("nutrition", r.nutrition?.let { JSONObject().put("kcal", it.kcal).put("protein", it.protein).put("source", it.source) })
 
 internal fun recipeFromJson(o: JSONObject) = Recipe(
     title = o.getString("title"), url = o.getString("url"),
@@ -45,4 +46,7 @@ internal fun recipeFromJson(o: JSONObject) = Recipe(
     ingredients = o.getJSONArray("ingredients").let { a -> (0 until a.length()).map(a::getString) },
     steps = o.optJSONArray("steps")?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList(),
     image = o.optString("image").takeIf { o.has("image") && !o.isNull("image") && it.isNotBlank() },
+    nutrition = o.optJSONObject("nutrition")?.let {
+        NutritionFacts(it.getInt("kcal"), it.getInt("protein"), it.optString("source").takeIf { s -> !it.isNull("source") && s.isNotBlank() })
+    },
 )

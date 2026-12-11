@@ -169,6 +169,35 @@ class CoreTest {
         assertEquals("u12", first.single().recipe.url) // 5 étoiles, essayée en premier
     }
 
+    @Test fun estimatesCaloriesAndProtein() {
+        // Lignes à la Ricardo (grammes d'abord) et à la Marmiton (pièces, cuillères), 4 portions.
+        val r = Recipe("Poulet curry", "u", 4, 30, listOf(
+            "600 g\t(1 ⅓ lb) de poitrines de poulet, en cubes", "2 oignons, hachés", "250 ml (1 tasse) de lait de coco",
+            "1 tasse de riz", "2 c. à soupe d'huile d'olive", "Sel et poivre",
+        ), emptyList(), null)
+        val n = Nutrition.estimate(r)!!
+        // poulet 720 + oignons 120 + coco 500 + riz 900 + huile 265 = 2505 kcal / 4; protéines 135 + 3,3 + 5 + 17,5 = 160,8 / 4
+        assertEquals(626, n.kcal)
+        assertEquals(40, n.protein)
+        assertEquals(null, n.source)
+        // Trop d'ingrédients inconnus : pas d'estimation plutôt qu'un chiffre trompeur.
+        assertEquals(null, Nutrition.estimate(r.copy(ingredients = listOf("1 kg de poulet", "1 truc mystère", "2 machins", "3 bidules"))))
+        // Le nom principal d'abord : 8 pilons (880 g), pas 8 poulets entiers; lentilles sèches vs en conserve.
+        val one = { line: String -> Nutrition.estimate(r.copy(servings = 1, ingredients = listOf(line)))!! }
+        assertEquals(1496, one("8 pilons de poulet avec os et peau").kcal)
+        assertEquals(560, one("160 g de lentilles du Puy sèches").kcal)
+        assertEquals(626, one("1 boîte de 540 ml de lentilles, rincées et égouttées").kcal)
+        assertEquals(3000, one("1 rôti de boeuf de 1,5 kg").kcal)
+    }
+
+    @Test fun readsSiteNutrition() {
+        val html = """<script type="application/ld+json">{"@type":"Recipe","name":"Filet de poulet au curry","recipeYield":"4 personnes",
+            "recipeIngredient":["4 filets de poulet"],"nutrition":{"@type":"NutritionInformation","calories":"325 calories","proteinContent":"50 g"}}</script>"""
+        val r = JsonLd.parseRecipe(Jsoup.parse(html), "https://www.marmiton.org/recettes/recette_x.aspx")!!
+        assertEquals(NutritionFacts(325, 50, "marmiton.org"), r.nutrition)
+        assertEquals(r.nutrition, MyRecipes().also { it.save(r.copy(url = "")) }.let { MyRecipes(it.toJson()) }.list().single().nutrition)
+    }
+
     @Test fun superCFallsBackToEstimate() {
         val offline = SuperCPrices { error("hors ligne") }
         assertTrue(offline.find("poitrines de poulet", "H2X1Y4")!!.estimated)

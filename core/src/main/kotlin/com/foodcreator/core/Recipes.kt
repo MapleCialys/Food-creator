@@ -93,11 +93,18 @@ object JsonLd {
         return Recipe(
             title = clean(o.optString("name")),
             url = url,
-            servings = strings(o.opt("recipeYield")).firstNotNullOfOrNull { Regex("""\d+""").find(it)?.value?.toInt() },
+            // « 6 portion(s) » plutôt que « 500 g » quand le site donne les deux; au-delà de 24, c'est un poids.
+            servings = strings(o.opt("recipeYield")).sortedByDescending { Regex("""portion|personne|serving""").containsMatchIn(it.lowercase()) }
+                .firstNotNullOfOrNull { Regex("""\d+""").find(it)?.value?.toInt()?.takeIf { n -> n in 1..24 } },
             minutes = minutes,
             ingredients = ingredients,
             steps = steps(o.opt("recipeInstructions")).map(::clean).filter { it.isNotBlank() },
             image = images(o.opt("image")).firstOrNull(),
+            nutrition = o.optJSONObject("nutrition")?.let { n ->
+                val kcal = Regex("""\d+""").find(n.optString("calories"))?.value?.toInt()
+                val protein = Regex("""\d+""").find(n.optString("proteinContent"))?.value?.toInt()
+                if (kcal != null && protein != null && kcal > 0) NutritionFacts(kcal, protein, url.substringAfter("://").substringBefore('/').removePrefix("www.")) else null
+            },
         )
     }
 

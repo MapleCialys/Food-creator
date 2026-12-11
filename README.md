@@ -27,6 +27,9 @@ temps maximum, ingrédients à éviter et une envie facultative.
   donné, lue via Flipp (superc.ca bloque les programmes). Si l'ingrédient n'y est pas, ou sans code postal,
   un prix moyen estimé est affiché avec un `*`.
   Le sel, le poivre, l'huile et l'eau comptent comme garde-manger et ne sont pas facturés.
+- **Calories et protéines** : par portion, celles publiées par le site quand il y en a (Marmiton), sinon
+  estimées à partir des ingrédients (quantités converties en grammes × table d'aliments courants, `Nutrition.kt`).
+  Pas d'estimation si moins de 60 % des ingrédients sont reconnus.
 - **Coût d'un repas** : prix des produits × (personnes / portions de la recette).
 - Les quantités des ingrédients sont ajustées au nombre de personnes.
 

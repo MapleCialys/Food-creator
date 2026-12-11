@@ -439,6 +439,7 @@ private fun WeekPlan(s: Screen.Week, vm: MainViewModel) = Column(Modifier.fillMa
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(m.label.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(m.recipe.title, style = MaterialTheme.typography.titleMedium)
+                        nutrition(m)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         DealPill(m)
                     }
                     Text(m.cost.money(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -470,6 +471,7 @@ private fun Options(s: Screen.Options, vm: MainViewModel) = Column(Modifier.fill
                             Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         DealPill(m)
                     }
+                    nutrition(m)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
                 }
             }
         }
@@ -503,6 +505,14 @@ private fun MealDetail(m: Meal, vm: MainViewModel) {
                 m.recipe.minutes?.let { Pill("$it min", MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface) }
                 Pill(m.cost.money(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                 DealPill(m)
+            }
+            m.nutrition?.let { n ->
+                Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Pill("${n.kcal} kcal", MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface)
+                    Pill("${n.protein} g protéines", MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.colorScheme.onSurface)
+                    Text(if (n.source != null) "par portion, selon ${n.source}" else "par portion, estimé",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             val entry = vm.saved.firstOrNull { it.recipe.url == m.recipe.url }
             val chosenAt = entry?.chosenAt
@@ -670,6 +680,9 @@ private fun Shopping(meals: List<Meal>) {
         }
     }
 }
+
+/** « ≈ 650 kcal · 42 g protéines / portion »; « ≈ » seulement quand c'est l'app qui estime. */
+private fun nutrition(m: Meal) = m.nutrition?.let { n -> "${if (n.source == null) "≈ " else ""}${n.kcal} kcal · ${n.protein} g protéines / portion" }
 
 private fun deals(m: Meal) = m.deals.takeIf { it > 0 }?.let { "$it en rabais" }
 
