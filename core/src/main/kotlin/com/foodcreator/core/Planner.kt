@@ -13,7 +13,7 @@ enum class Slot { MIDI, SOIR }
 
 class Planner(
     private val recipes: RecipeProvider = WebRecipes(),
-    private val prices: PriceSource = SuperCPrices(),
+    private val prices: PriceSource = FlippPrices(),
     private val random: Random = Random.Default,
     /** Favoris et notes : les recettes aimées passent devant, celles notées 1 ou 2 étoiles ne reviennent plus. */
     private val journal: RecipeJournal = RecipeJournal(),
@@ -28,7 +28,13 @@ class Planner(
     suspend fun week(p: Preferences, progress: (Int, Int) -> Unit = { _, _ -> }): List<Meal> = plan(
         p, DAYS.flatMap { d -> Slot.entries.map { "$d ${it.name.lowercase()}" to it } }, p.budget / 14,
         rotateEvery = 2, progress = progress,
-    )
+    ).let { meals -> withContext(Dispatchers.IO) { oneStore(meals, p) } }
+
+    /** Toute la semaine dans l'épicerie où elle coûte le moins (un seul arrêt). */
+    fun oneStore(meals: List<Meal>, p: Preferences): List<Meal> = prices.stores
+        .map { s -> meals.map { price(it.recipe, it.label, p.people, p.postalCode, s) } }
+        .let { weeks -> weeks.filter { w -> w.any { it.store.isNotEmpty() } }.ifEmpty { weeks } } // épiceries sans circulaire écartées
+        .minByOrNull { week -> week.sumOf { it.cost } } ?: meals
 
     /** Un repas par case, en parallèle. Le thème tourne d'une case à l'autre ([rotateEvery] = 0 : toujours l'envie d'abord). */
     private suspend fun plan(
@@ -52,15 +58,17 @@ class Planner(
         first.mapIndexed { i, m -> async(io) { m ?: fill(i, rotate = false) } }.awaitAll().filterNotNull()
     }
 
-    fun price(recipe: Recipe, label: String, people: Int, postalCode: String = ""): Meal = Meal(
-        label = label,
-        recipe = recipe,
-        ingredients = recipe.ingredients.map { line ->
-            if (Ingredients.isPantry(line)) PricedIngredient(line, null, pantry = true)
-            else PricedIngredient(line, prices.find(Ingredients.keyword(line), postalCode), pantry = false)
-        },
-        scale = people.toDouble() / (recipe.servings ?: 4),
-    )
+    /** Le repas acheté dans [store], ou sinon dans l'épicerie où il coûte le moins (à coût égal, celle qui a le plus de rabais). */
+    fun price(recipe: Recipe, label: String, people: Int, postalCode: String = "", store: String? = null): Meal =
+        (store?.let(::listOf) ?: prices.stores).map { s ->
+            val ingredients = recipe.ingredients.map { line ->
+                if (Ingredients.isPantry(line)) PricedIngredient(line, null, pantry = true)
+                else PricedIngredient(line, prices.find(Ingredients.keyword(line), postalCode, s), pantry = false)
+            }
+            Meal(label, recipe, ingredients, people.toDouble() / (recipe.servings ?: 4),
+                store = if (ingredients.any { it.product?.estimated == false }) s else "")
+        }.let { all -> all.filter { it.store.isNotEmpty() }.ifEmpty { all } } // une épicerie sans circulaire n'a que des prix estimés
+            .minWith(compareBy<Meal> { it.cost }.thenByDescending { it.deals })
 
     /**
      * Recette du thème dans le budget qui a le plus d'ingrédients en rabais (on s'arrête dès [wantDeals]),
