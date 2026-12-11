@@ -138,6 +138,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun go(s: Screen) { stack += s }
     fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    /** Depuis le menu : repart de l'accueil, pour que Retour y ramène. */
+    fun goFromHome(s: Screen) { stack.clear(); stack += Screen.Home; if (s != Screen.Home) stack += s }
 
     fun saveRecipe(r: Recipe) { myRecipes.save(r); persist(); back() }
     fun deleteRecipe(url: String) { myRecipes.delete(url); persist(); back() }
@@ -204,6 +206,7 @@ fun App(vm: MainViewModel = viewModel()) {
     val screen = vm.stack.last()
     BackHandler(enabled = vm.stack.size > 1) { vm.back() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 16.dp)) {
+        TopMenu(vm)
         when (screen) {
             Screen.Home -> Home(vm)
             is Screen.Form -> Form(screen.week, vm.postal) { vm.generate(it, screen.week) }
@@ -223,6 +226,28 @@ fun App(vm: MainViewModel = viewModel()) {
             }
         }
     }
+}
+
+/** Bouton menu en haut à droite de chaque écran : accès direct aux pages principales. */
+@Composable
+private fun TopMenu(vm: MainViewModel) = Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
+    var open by remember { mutableStateOf(false) }
+  Box { // le menu s'ouvre sous le bouton
+    IconButton({ open = true }) { Icon(Menu, "Menu") }
+    DropdownMenu(open, { open = false }) {
+        val left = vm.groceries.count { !it.bought }
+        listOf(
+            "Accueil" to Screen.Home,
+            "Un repas" to Screen.Form(week = false),
+            "La semaine" to Screen.Form(week = true),
+            (if (left > 0) "Ma liste de courses ($left)" else "Ma liste de courses") to Screen.Groceries,
+            "Favoris et recettes choisies" to Screen.Journal,
+            "Mes recettes" to Screen.MyList,
+        ).forEach { (label, target) ->
+            DropdownMenuItem({ Text(label) }, { open = false; vm.goFromHome(target) })
+        }
+    }
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
