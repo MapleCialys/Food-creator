@@ -247,6 +247,20 @@ class CoreTest {
         assertEquals(listOf("oignon", "tofu"), Planner.shoppingList(week).map { it.first.name })
     }
 
+    @Test fun weekHasOnlyMeals() = runBlocking {
+        val base = FakeRecipes()
+        val recipes = object : RecipeProvider by base {
+            override fun load(url: String) = base.load(url)?.let { r ->
+                val i = url.drop(1).toInt()
+                r.copy(category = listOf("Sauce", "Soupes", null)[i % 3])
+            }
+        }
+        val week = Planner(recipes, FakePrices, Random(6)).week(Preferences(people = 2, budget = 500.0))
+        assertEquals(14, week.size)
+        assertTrue(week.none { it.recipe.category == "Sauce" }, week.map { it.recipe.category }.toString())
+        assertTrue(week.filter { it.label.endsWith("soir") }.all { it.recipe.course == Course.PLAT })
+    }
+
     @Test fun fiveDistinctOptionsWithinBudget() = runBlocking {
         val options = Planner(FakeRecipes(), FakePrices, Random(2)).options(Preferences(people = 4, budget = 10.0), exclude = setOf("u1"))
         assertEquals(5, options.size)

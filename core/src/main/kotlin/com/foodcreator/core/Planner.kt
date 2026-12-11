@@ -40,15 +40,16 @@ class Planner(
         val deals = withContext(Dispatchers.IO) { runCatching { prices.deals(p.postalCode) }.getOrDefault(emptyList()) }
         val themes = Slot.entries.associateWith { themes(p, it, deals) }
         val io = Dispatchers.IO.limitedParallelism(4) // pour ne pas inonder les sites de requêtes
-        slots.mapIndexed { i, (label, slot) ->
-            async(io) {
-                val list = themes.getValue(slot)
-                val shift = if (rotateEvery == 0) 0 else i / rotateEvery % list.size
-                (list.drop(shift) + list.take(shift))
-                    .firstNotNullOfOrNull { pick(it, label, p, perMeal, used, wantDeals = if (deals.isEmpty()) 0 else GOOD_DEALS) }
-                    .also { progress(done.incrementAndGet(), slots.size) }
-            }
-        }.awaitAll().filterNotNull()
+        fun fill(i: Int, rotate: Boolean): Meal? {
+            val (label, slot) = slots[i]
+            val list = themes.getValue(slot)
+            val shift = if (!rotate) random.nextInt(list.size) else if (rotateEvery == 0) 0 else i / rotateEvery % list.size
+            return (list.drop(shift) + list.take(shift))
+                .firstNotNullOfOrNull { pick(it, label, slot, p, perMeal, used, wantDeals = if (deals.isEmpty()) 0 else GOOD_DEALS) }
+        }
+        val first = slots.indices.map { i -> async(io) { fill(i, rotate = true).also { progress(done.incrementAndGet(), slots.size) } } }.awaitAll()
+        // Case restée vide (ses recettes prises en même temps par d'autres cases) : un second essai, thèmes dans un autre ordre.
+        first.mapIndexed { i, m -> async(io) { m ?: fill(i, rotate = false) } }.awaitAll().filterNotNull()
     }
 
     fun price(recipe: Recipe, label: String, people: Int, postalCode: String = ""): Meal = Meal(
@@ -65,23 +66,33 @@ class Planner(
      * Recette du thème dans le budget qui a le plus d'ingrédients en rabais (on s'arrête dès [wantDeals]),
      * sinon la moins chère trouvée. Les recettes de l'utilisateur passent avant celles des sites.
      */
-    private fun pick(theme: String, label: String, p: Preferences, maxCost: Double, used: MutableSet<String>, wantDeals: Int): Meal? {
+    private fun pick(theme: String, label: String, slot: Slot, p: Preferences, maxCost: Double, used: MutableSet<String>, wantDeals: Int): Meal? {
         // Ordre d'essai : mes recettes, puis les mieux notées, puis les autres au hasard.
         val urls = (journal.search(theme) + recipes.search(theme)).distinct().filterNot(journal::disliked)
             .shuffled(random).sortedByDescending { (if (MyRecipes.isMine(it)) 10 else 0) + (journal.score(it) ?: 3) }
         var best: Meal? = null
         var cheapest: Meal? = null
-        for (url in urls.filter { it !in used }.take(MAX_TRIES)) {
+        var tries = 0
+        // Les recettes écartées (régime, temps, type de plat) ne comptent pas dans les essais, jusqu'à MAX_LOADS pages lues.
+        for (url in urls.filter { it !in used }.take(MAX_LOADS)) {
             val r = journal.load(url) ?: recipes.load(url) ?: continue
             if (!Ingredients.allowed(r, p.diets, p.avoid)) continue
             if (p.maxMinutes != null && (r.minutes ?: 0) > p.maxMinutes) continue
-            if (p.course != null && r.course != p.course) continue
+            if (!fits(r, p, slot)) continue
             val meal = price(r, label, p.people, p.postalCode)
             if (meal.cost <= maxCost && (best == null || value(meal) > value(best))) best = meal
             if (cheapest == null || meal.cost < cheapest.cost) cheapest = meal
             if (best != null && best.deals >= wantDeals) break
+            if (++tries >= MAX_TRIES) break
         }
         return listOfNotNull(best, cheapest).firstOrNull { used.add(it.recipe.url) }
+    }
+
+    /** Type de plat voulu; en semaine, un plat le soir, et le midi un plat, une soupe ou une salade. */
+    private fun fits(r: Recipe, p: Preferences, slot: Slot): Boolean = when {
+        p.course != null -> r.course == p.course
+        slot == Slot.SOIR -> r.course == Course.PLAT
+        else -> r.course == Course.PLAT || Regex("soupe|potage|salade").containsMatchIn(Ingredients.normalize(r.category ?: ""))
     }
 
     /** Intérêt d'un repas : ses ingrédients en rabais, plus 1 pour 4 étoiles ou un favori, 2 pour 5 étoiles. */
@@ -109,6 +120,7 @@ class Planner(
 
     companion object {
         const val MAX_TRIES = 6
+        const val MAX_LOADS = 15
         /** Une recette avec autant d'ingrédients en rabais est prise sans chercher mieux. */
         const val GOOD_DEALS = 3
         /** Aliments assez importants pour bâtir un repas autour (forme normalisée, sans accents). */
