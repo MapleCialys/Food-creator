@@ -39,6 +39,7 @@ class MyRecipes(json: String = "[]") : RecipeProvider {
 internal fun recipeToJson(r: Recipe): JSONObject = JSONObject().put("title", r.title).put("url", r.url).put("servings", r.servings)
     .put("minutes", r.minutes).put("ingredients", JSONArray(r.ingredients)).put("steps", JSONArray(r.steps)).put("image", r.image)
     .put("nutrition", r.nutrition?.let { JSONObject().put("kcal", it.kcal).put("protein", it.protein).put("source", it.source) })
+    .put("category", r.category)
 
 internal fun recipeFromJson(o: JSONObject) = Recipe(
     title = o.getString("title"), url = o.getString("url"),
@@ -49,4 +50,5 @@ internal fun recipeFromJson(o: JSONObject) = Recipe(
     nutrition = o.optJSONObject("nutrition")?.let {
         NutritionFacts(it.getInt("kcal"), it.getInt("protein"), it.optString("source").takeIf { s -> !it.isNull("source") && s.isNotBlank() })
     },
+    category = o.optString("category").takeIf { o.has("category") && !o.isNull("category") && it.isNotBlank() },
 )

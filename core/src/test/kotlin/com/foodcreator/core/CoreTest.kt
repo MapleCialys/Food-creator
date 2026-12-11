@@ -21,6 +21,22 @@ class CoreTest {
         assertEquals("https://ex.com/p.jpg", r.image)
     }
 
+    @Test fun coursesAndTitles() {
+        assertEquals(Course.PLAT, Course.of("Plats principaux"))
+        assertEquals(Course.PLAT, Course.of("Plat principal"))
+        assertEquals(Course.ENTREE, Course.of("Entrée"))
+        assertEquals(Course.ENTREE, Course.of("Soupes"))
+        assertEquals(Course.DESSERT, Course.of("Desserts"))
+        assertEquals(null, Course.of("Accompagnement"))
+        val html = """<script type="application/ld+json">{"@type":"Recipe","name":"Flan : la meilleure recette",
+            "recipeCategory":"Dessert","recipeIngredient":["2 oeufs"]}</script>"""
+        val r = JsonLd.parseRecipe(Jsoup.parse(html), "https://www.marmiton.org/r")!!
+        assertEquals("Flan", r.title)
+        assertEquals(Course.DESSERT, r.course)
+        assertEquals(r, recipeFromJson(recipeToJson(r)))
+        assertEquals(Course.PLAT, r.copy(category = null).course)
+    }
+
     @Test fun extractsKeywords() {
         assertEquals("poitrines de poulet", Ingredients.keyword("500 g (1 lb) de poitrines de poulet, en cubes"))
         assertEquals("creme", Ingredients.keyword("1 tasse (250 ml) de crème 35 %"))

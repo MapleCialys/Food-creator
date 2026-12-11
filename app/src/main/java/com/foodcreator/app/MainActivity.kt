@@ -14,6 +14,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +49,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.filterNotNull
+import kotlin.math.abs
 import java.net.URL
 import java.text.NumberFormat
 import java.time.Instant
@@ -379,7 +385,7 @@ private fun EditRecipe(recipe: Recipe?, vm: MainViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> Unit) {
     var people by rememberSaveable { mutableStateOf("2") }
@@ -388,6 +394,7 @@ private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> 
     var avoid by rememberSaveable { mutableStateOf("") }
     var wish by rememberSaveable { mutableStateOf("") }
     var maxMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
+    var course by rememberSaveable { mutableStateOf(Course.PLAT) }
     var postal by rememberSaveable { mutableStateOf(savedPostal) }
     val peopleN = people.toIntOrNull()?.takeIf { it in 1..20 }
     val budgetN = budget.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
@@ -408,18 +415,56 @@ private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> 
                 FilterChip(d in diets, { diets = if (d in diets) diets - d else diets + d }, { Text(d.label) })
             }
         }
-        Text("Temps de préparation maximum", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(30, 60, null).forEach { m ->
-                FilterChip(maxMinutes == m, { maxMinutes = m }, { Text(m?.let { "$it min" } ?: "Peu importe") })
+        if (!week) {
+            Text("Type de plat", style = MaterialTheme.typography.titleSmall)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                Course.entries.forEachIndexed { i, k ->
+                    SegmentedButton(course == k, { course = k }, SegmentedButtonDefaults.itemShape(i, Course.entries.size)) { Text(k.label) }
+                }
             }
         }
+        Text("Temps de préparation maximum", style = MaterialTheme.typography.titleSmall)
+        Wheel(MINUTES, maxMinutes, { m -> m?.let { "$it min" } ?: "Peu importe" }) { maxMinutes = it }
         OutlinedTextField(avoid, { avoid = it }, Modifier.fillMaxWidth(), label = { Text("Ingrédients à éviter (séparés par des virgules)") })
         OutlinedTextField(wish, { wish = it }, Modifier.fillMaxWidth(), label = { Text("Une envie ? (ex. : poulet, mexicain)") }, singleLine = true)
         Button(
-            { onSubmit(Preferences(peopleN!!, budgetN!!, diets, avoid.split(',').map { it.trim() }.filter { it.isNotEmpty() }, maxMinutes, wish, postal.trim())) },
+            { onSubmit(Preferences(peopleN!!, budgetN!!, diets, avoid.split(',').map { it.trim() }.filter { it.isNotEmpty() }, maxMinutes, wish, postal.trim(), course.takeUnless { week })) },
             Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = peopleN != null && budgetN != null && postalOk,
         ) { Text("Générer", style = MaterialTheme.typography.titleMedium) }
+    }
+}
+
+/** Choix du temps max : de 10 min à 3 h, puis sans limite. */
+private val MINUTES: List<Int?> = (10..180 step 5).toList() + null
+
+/** Roulette verticale : la valeur au centre est choisie quand elle s'arrête; toucher une valeur la centre. */
+@Composable
+private fun <T> Wheel(values: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    val rowH = 44.dp
+    val state = rememberLazyListState(values.indexOf(selected).coerceAtLeast(0))
+    val scope = rememberCoroutineScope()
+    val center by remember {
+        derivedStateOf {
+            val info = state.layoutInfo
+            val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2
+            info.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - mid) }?.index ?: state.firstVisibleItemIndex
+        }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { if (state.isScrollInProgress) null else center }.filterNotNull().collect { onSelect(values[it]) }
+    }
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().height(rowH * 3), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(rowH).background(c.primaryContainer, RoundedCornerShape(12.dp)))
+        LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(vertical = rowH), flingBehavior = rememberSnapFlingBehavior(state)) {
+            items(values.size) { i ->
+                Text(label(values[i]),
+                    Modifier.fillMaxWidth().height(rowH).clickable { scope.launch { state.animateScrollToItem(i) } }.wrapContentHeight(),
+                    style = if (i == center) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                    color = if (i == center) c.onPrimaryContainer else c.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
     }
 }
 
