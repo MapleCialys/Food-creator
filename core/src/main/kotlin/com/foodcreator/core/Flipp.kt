@@ -44,9 +44,10 @@ class FlippPrices(
             flyers[code] ?: runCatching {
                 val sid = (1..16).joinToString("") { Random.nextInt(10).toString() }
                 // Une circulaire illisible est sautée : les autres épiceries gardent leurs prix.
-                flyerIds(fetch("$API/data?locale=fr&postal_code=$code&sid=$sid"), stores).flatMap { (id, store) ->
+                // Téléchargées en parallèle : une douzaine de circulaires, dont celle de Walmart, très longue.
+                flyerIds(fetch("$API/data?locale=fr&postal_code=$code&sid=$sid"), stores).parallelStream().map { (id, store) ->
                     runCatching { parseItems(fetch("$API/flyers/$id/flyer_items?locale=fr&sid=$sid"), store) }.getOrDefault(emptyList())
-                }.takeIf { it.isNotEmpty() }!!
+                }.collect(java.util.stream.Collectors.toList()).flatten().takeIf { it.isNotEmpty() }!!
             }.getOrNull()?.also { flyers[code] = it } ?: emptyList()
         }
     }
@@ -81,8 +82,12 @@ class FlippPrices(
         }
 
         /** Aliments connus nommés dans un texte normalisé. */
-        fun foods(text: String): Set<String> =
-            (Fallback.FOODS + Planner.MAIN).filter { Regex("""(?<!\p{L})${Regex.escape(it)}s?(?!\p{L})""").containsMatchIn(text) }.toSet()
+        fun foods(text: String): Set<String> = FOOD_PATTERNS.filter { it.second.containsMatchIn(text) }.mapTo(HashSet()) { it.first }
+
+        /** Compilées une fois : foods() est appelé pour des milliers d'articles. */
+        private val FOOD_PATTERNS by lazy {
+            (Fallback.FOODS + Planner.MAIN).distinct().map { it to Regex("""(?<!\p{L})${Regex.escape(it)}s?(?!\p{L})""") }
+        }
 
         private fun JSONArray?.objects() = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
         private fun JSONArray?.strings() = if (this == null) emptyList() else (0 until length()).map { optString(it) }
