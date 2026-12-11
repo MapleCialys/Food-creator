@@ -75,6 +75,7 @@ class Planner(
             val r = journal.load(url) ?: recipes.load(url) ?: continue
             if (!Ingredients.allowed(r, p.diets, p.avoid)) continue
             if (p.maxMinutes != null && (r.minutes ?: 0) > p.maxMinutes) continue
+            if (p.course != null && r.course != p.course) continue
             val meal = price(r, label, p.people, p.postalCode)
             if (meal.cost <= maxCost && (best == null || value(meal) > value(best))) best = meal
             if (cheapest == null || meal.cost < cheapest.cost) cheapest = meal
@@ -89,6 +90,8 @@ class Planner(
     private fun themes(p: Preferences, slot: Slot, deals: List<Product>): List<String> {
         val veg = Diet.VEGETARIEN in p.diets || Diet.VEGANE in p.diets
         val base = when {
+            p.course == Course.ENTREE -> listOf("soupe", "salade", "entrée", "bouchées", "velouté", "tartare")
+            p.course == Course.DESSERT -> listOf("gâteau", "tarte", "biscuits", "mousse", "crumble", "pouding", "muffins")
             slot == Slot.MIDI -> listOf("salade repas", "soupe repas", "wrap", "sandwich", "bol", "quiche", "pâtes")
             veg -> listOf("tofu", "lentilles", "pois chiches", "végétarien", "haricots noirs", "légumes rôtis")
             Diet.PESCETARIEN in p.diets -> listOf("saumon", "crevettes", "poisson", "tofu", "lentilles", "pâtes")
@@ -99,7 +102,9 @@ class Planner(
         val onSale = MAIN.filter { food -> food !in banned && deals.any { Regex("""(?<!\p{L})${food}s?(?!\p{L})""").containsMatchIn(Ingredients.normalize(it.name)) } }
         // Puis les aliments des recettes aimées, les plus fréquents d'abord.
         val liked = journal.likedFoods().filter { it !in banned }
-        return (listOf(p.wish.trim()).filter { it.isNotEmpty() } + onSale.shuffled(random) + liked + base).distinct()
+        // Rabais et recettes aimées sont des aliments de plat principal : pas pour une entrée ou un dessert.
+        val mains = if (p.course == null || p.course == Course.PLAT) onSale.shuffled(random) + liked else emptyList()
+        return (listOf(p.wish.trim()).filter { it.isNotEmpty() } + mains + base).distinct()
     }
 
     companion object {

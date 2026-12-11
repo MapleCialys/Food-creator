@@ -91,7 +91,9 @@ object JsonLd {
         val minutes = minutes(o.optString("totalTime"))
             ?: listOfNotNull(minutes(o.optString("prepTime")), minutes(o.optString("cookTime"))).takeIf { it.isNotEmpty() }?.sum()
         return Recipe(
-            title = clean(o.optString("name")),
+            // Marmiton ajoute « : la meilleure recette » à tous ses titres.
+            title = clean(o.optString("name")).replace(Regex("""\s*:\s*la meilleure recette\s*$""", RegexOption.IGNORE_CASE), ""),
+            category = strings(o.opt("recipeCategory")).joinToString(", ").ifBlank { null },
             url = url,
             // « 6 portion(s) » plutôt que « 500 g » quand le site donne les deux; au-delà de 24, c'est un poids.
             servings = strings(o.opt("recipeYield")).sortedByDescending { Regex("""portion|personne|serving""").containsMatchIn(it.lowercase()) }

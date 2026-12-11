@@ -10,6 +10,24 @@ enum class Diet(val label: String) {
     SANS_NOIX("Sans noix"),
 }
 
+enum class Course(val label: String) {
+    ENTREE("Entrée"),
+    PLAT("Plat"),
+    DESSERT("Dessert");
+
+    companion object {
+        /** Catégorie schema.org du site (« Plats principaux », « Entrée »…). Accompagnement, sauce, boisson : null. */
+        fun of(category: String): Course? = Ingredients.normalize(category).let { c ->
+            when {
+                Regex("dessert|gateau|biscuit|confiserie").containsMatchIn(c) -> DESSERT
+                "plat" in c -> PLAT
+                Regex("entree|soupe|potage|salade|amuse|aperitif").containsMatchIn(c) -> ENTREE
+                else -> null
+            }
+        }
+    }
+}
+
 data class Preferences(
     val people: Int,
     /** $ pour le repas (mode repas unique) ou pour toute la semaine (mode semaine). */
@@ -21,6 +39,8 @@ data class Preferences(
     val wish: String = "",
     /** Code postal pour la circulaire de la succursale proche (A1A 1A1). Vide : prix estimés. */
     val postalCode: String = "",
+    /** Seulement ce type de plat; null : pas de filtre (mode semaine). */
+    val course: Course? = null,
 )
 
 data class Recipe(
@@ -33,7 +53,12 @@ data class Recipe(
     val image: String?,
     /** Valeurs publiées par le site, par portion. */
     val nutrition: NutritionFacts? = null,
-)
+    /** recipeCategory du site; null pour mes recettes. */
+    val category: String? = null,
+) {
+    /** Sans catégorie (mes recettes, anciennes recettes gardées), c'est un plat. */
+    val course: Course? get() = if (category == null) Course.PLAT else Course.of(category)
+}
 
 /** Produit à l'épicerie. [estimated] = prix de repli, absent de la circulaire. */
 data class Product(val name: String, val price: Double, val url: String?, val estimated: Boolean = false)
