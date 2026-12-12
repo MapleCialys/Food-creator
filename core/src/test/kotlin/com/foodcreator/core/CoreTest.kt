@@ -92,6 +92,10 @@ class CoreTest {
         assertEquals(null, FlippPrices.match(items, "tomates")) // pas la pâte de tomates
         assertEquals(null, FlippPrices.match(items, "poulet")) // ni le bouillon de poulet
         assertEquals(null, FlippPrices.match(items, "poitrines", needed = setOf("poulet", "dinde"))) // poitrines de dinde : pas de poulet
+        val variants = listOf(Product("lait coco", 0.99, null), Product("lait de coco", 1.49, null), Product("pommes de terre", 3.99, null), Product("lait 2 %", 5.49, null))
+        assertEquals(5.49, FlippPrices.match(variants, "lait")!!.price) // pas le lait de coco
+        assertEquals(null, FlippPrices.match(variants, "pommes")) // pas les pommes de terre
+        assertEquals(1.49, FlippPrices.match(variants, "lait de coco")!!.price)
 
         val urls = mutableListOf<String>()
         // Maxi vend le poulet moins cher que Super C.

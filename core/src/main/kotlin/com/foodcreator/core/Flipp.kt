@@ -72,14 +72,21 @@ class FlippPrices(
 
         /**
          * Le moins cher des produits qui commencent par [query] (« pâte de tomates » n'est pas des tomates) et qui contiennent
-         * tous les aliments [needed] de l'ingrédient complet (« côtes de dos de porc » ne remplace pas des côtes de veau).
+         * tous les aliments [needed] de l'ingrédient complet (« côtes de dos de porc » ne remplace pas des côtes de veau),
+         * sans être un aliment plus précis qui commence pareil (« lait » n'est pas du lait de coco, « pommes » pas des pommes de terre).
          */
-        // shortcut: « lait » trouve encore « lait coco » et un prix au lb est pris tel quel; passer aux catégories Flipp si ça gêne.
+        // shortcut: un prix au lb est pris tel quel (Flipp ne donne pas l'unité); passer aux catégories Flipp si ça gêne.
         fun match(items: List<Product>, query: String, needed: Set<String> = foods(query), normalize: (String) -> String = Ingredients::normalize): Product? {
             val start = Regex("""^${Regex.escape(query)}s?(?!\p{L})""")
-            return items.filter { val n = normalize(it.name); start.containsMatchIn(n) && foods(n).containsAll(needed) }
+            val q = singular(query)
+            val other = FOOD_PATTERNS.map { singular(it.first) }.filter { it.startsWith("$q ") && it !in needed.map(::singular) }
+            return items.filter { val n = normalize(it.name); start.containsMatchIn(n) && foods(n).containsAll(needed) && singular(n).let { s -> other.none { it in s } } }
                 .minByOrNull { it.price }
         }
+
+        /** « pommes de terre » → « pomme de terre » : chaque mot sans son s final. */
+        private fun singular(text: String) = text.replace(PLURAL, "")
+        private val PLURAL = Regex("""s(?!\p{L})""")
 
         /** Aliments connus nommés dans un texte normalisé. */
         fun foods(text: String): Set<String> = FOOD_PATTERNS.filter { it.second.containsMatchIn(text) }.mapTo(HashSet()) { it.first }
@@ -99,7 +106,7 @@ object Fallback {
     private val PRICES = linkedMapOf(
         "poulet" to 12.0, "boeuf" to 11.0, "porc" to 8.0, "veau" to 14.0, "agneau" to 16.0, "dinde" to 10.0, "jambon" to 5.0,
         "bacon" to 6.5, "saucisse" to 7.0, "saumon" to 14.0, "crevette" to 13.0, "thon" to 2.0, "poisson" to 10.0, "tofu" to 3.5,
-        "oeuf" to 4.5, "lait de coco" to 2.5, "lait" to 5.5, "beurre" to 6.5, "creme" to 4.0, "fromage" to 7.0, "parmesan" to 7.0,
+        "oeuf" to 4.5, "lait de coco" to 2.5, "lait coco" to 2.5, "lait" to 5.5, "beurre" to 6.5, "creme" to 4.0, "fromage" to 7.0, "parmesan" to 7.0,
         "mozzarella" to 7.0, "cheddar" to 7.0, "feta" to 6.0, "yogourt" to 5.0, "riz" to 4.0, "pates" to 2.5, "spaghetti" to 2.5,
         "nouilles" to 3.0, "farine" to 5.0, "sucre" to 4.0, "pain" to 3.5, "tortilla" to 4.0, "quinoa" to 6.0, "avoine" to 5.0,
         "pois chiches" to 1.8, "lentilles" to 2.5, "haricots" to 1.8, "tomates en conserve" to 1.9, "pate de tomates" to 1.2,
