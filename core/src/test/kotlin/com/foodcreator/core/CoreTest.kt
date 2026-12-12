@@ -112,7 +112,17 @@ class CoreTest {
         assertEquals(null, FlippPrices.match(variants, "pommes")) // pas les pommes de terre
         assertEquals(1.49, FlippPrices.match(variants, "lait de coco")!!.price)
 
-        val urls = mutableListOf<String>()
+        assertEquals(227.0, FlippPrices.grams("CHAMPIGNONS PC | WHOLE MUSHROOMS, 227 g"))
+        assertEquals(1135.0, FlippPrices.grams("Tilapia 2.5lb"))
+        assertEquals(162.0, FlippPrices.grams("CRAQUELINS CHRISTIE | CRACKERS, 162-200 G"))
+        assertEquals(4260.0, FlippPrices.grams("Boisson gazeuse 12 x 355 ml"))
+        assertEquals(1000.0, FlippPrices.grams("Amoretti wine 1l"))
+        assertEquals(null, FlippPrices.grams("lait 2 % Natrel | Natrel 2% milk"))
+        assertEquals(500.0, Nutrition.grams("500 g de poitrines de poulet"))
+        assertEquals(10.0, Nutrition.grams("2 gousses d'ail"))
+        assertEquals(null, Nutrition.grams("1 botte de coriandre"))
+
+        val urls = java.util.Collections.synchronizedList(mutableListOf<String>()) // circulaires lues en parallèle
         // Maxi vend le poulet moins cher que Super C.
         val prices = FlippPrices { url -> urls += url; when { "/data?" in url -> flippData; "/flyers/2/" in url -> flippItems.replace("9.99", "8.49"); else -> flippItems } }
         assertEquals(8.49, prices.find("poitrines de poulet", "h2x 1y4")!!.price)
@@ -125,7 +135,8 @@ class CoreTest {
         val r = Recipe("Poulet", "u", 4, 20, listOf("500 g de poitrines de poulet", "250 ml de lait"), emptyList(), null)
         val meal = Planner(FakeRecipes(), prices).price(r, "Idée", 4, "H2X1Y4")
         assertEquals("Maxi", meal.store)
-        assertEquals(8.49 + 5.49, meal.cost, 0.001)
+        // 500 g sur un paquet type de 1 kg, 250 ml sur 2 L (les noms Flipp de l'essai n'ont pas de format)
+        assertEquals(8.49 * 500 / 1000 + 5.49 * 250 / 2000, meal.cost, 0.001)
         assertEquals(listOf("Maxi"), Planner(FakeRecipes(), prices).oneStore(listOf(meal), Preferences(4, 50.0, postalCode = "H2X1Y4")).map { it.store })
         assertTrue("postal_code=H2X1Y4" in urls[0])
     }
@@ -284,8 +295,8 @@ class CoreTest {
         assertEquals(14, week.size)
         assertEquals(14, week.map { it.recipe.url }.toSet().size)
         assertTrue(week.all { m -> m.ingredients.none { "poulet" in it.line } })
-        // tofu 3 $ + oignon 3 $, pour 2 personnes sur 4 portions
-        assertEquals(3.0, week.first().cost)
+        // bloc de tofu (450 g sur 454 g) à 3 $ + 1 oignon (150 g sur un sac de 1,36 kg) à 3 $, pour 2 personnes sur 4 portions
+        assertEquals((3.0 * 450 / 454 + 3.0 * 150 / 1360) / 2, week.first().cost, 0.001)
         assertEquals(listOf("oignon", "tofu"), Planner.shoppingList(week).map { it.first.name })
     }
 

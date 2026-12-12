@@ -670,7 +670,7 @@ private fun MealDetail(m: Meal, vm: MainViewModel) {
                 }
                 Text(when {
                     ing.pantry || p == null -> "–"
-                    else -> p.price.money() + if (p.estimated) "*" else ""
+                    else -> (ing.cost * m.scale).money() + if (p.estimated) "*" else "" // part utilisée : les lignes font le total
                 }, style = MaterialTheme.typography.titleSmall,
                     color = if (deal) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
             }
