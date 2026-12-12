@@ -82,16 +82,20 @@ class Planner(
         var cheapest: Meal? = null
         var tries = 0
         // Les recettes écartées (régime, temps, type de plat) ne comptent pas dans les essais, jusqu'à MAX_LOADS pages lues.
-        for (url in urls.filter { it !in used }.take(MAX_LOADS)) {
-            val r = journal.load(url) ?: recipes.load(url) ?: continue
-            if (!Ingredients.allowed(r, p.diets, p.avoid)) continue
-            if (p.maxMinutes != null && (r.minutes ?: 0) > p.maxMinutes) continue
-            if (!fits(r, p, slot)) continue
-            val meal = price(r, label, p.people, p.postalCode)
-            if (meal.cost <= maxCost && (best == null || value(meal) > value(best))) best = meal
-            if (cheapest == null || meal.cost < cheapest.cost) cheapest = meal
-            if (best != null && best.deals >= wantDeals) break
-            if (++tries >= MAX_TRIES) break
+        // Lire une page prend environ une seconde : on en lit 4 à la fois, quitte à en lire jusqu'à 3 pour rien.
+        pages@ for (batch in urls.filter { it !in used }.take(MAX_LOADS).chunked(4)) {
+            val loaded = batch.parallelStream().map { url -> journal.load(url) ?: recipes.load(url) }.collect(java.util.stream.Collectors.toList())
+            for (r in loaded) {
+                if (r == null) continue
+                if (!Ingredients.allowed(r, p.diets, p.avoid)) continue
+                if (p.maxMinutes != null && (r.minutes ?: 0) > p.maxMinutes) continue
+                if (!fits(r, p, slot)) continue
+                val meal = price(r, label, p.people, p.postalCode)
+                if (meal.cost <= maxCost && (best == null || value(meal) > value(best))) best = meal
+                if (cheapest == null || meal.cost < cheapest.cost) cheapest = meal
+                if (best != null && best.deals >= wantDeals) break@pages
+                if (++tries >= MAX_TRIES) break@pages
+            }
         }
         return listOfNotNull(best, cheapest).firstOrNull { used.add(it.recipe.url) }
     }
