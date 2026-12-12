@@ -43,8 +43,10 @@ class Planner(
     ): List<Meal> = coroutineScope {
         val used = Collections.synchronizedSet(exclude.toMutableSet())
         val done = AtomicInteger()
-        val deals = withContext(Dispatchers.IO) { runCatching { prices.deals(p.postalCode) }.getOrDefault(emptyList()) }
-        val themes = Slot.entries.associateWith { themes(p, it, deals) }
+        val (deals, themes) = withContext(Dispatchers.IO) {
+            val deals = runCatching { prices.deals(p.postalCode) }.getOrDefault(emptyList())
+            deals to Slot.entries.associateWith { themes(p, it, deals) }
+        }
         val io = Dispatchers.IO.limitedParallelism(5) // 5 : les 5 idées en même temps, sans inonder les sites de requêtes
         fun fill(i: Int, rotate: Boolean): Meal? {
             val (label, slot) = slots[i]
@@ -52,6 +54,7 @@ class Planner(
             val shift = if (!rotate) random.nextInt(list.size) else if (rotateEvery == 0) 0 else i / rotateEvery % list.size
             return (list.drop(shift) + list.take(shift))
                 .firstNotNullOfOrNull { pick(it, label, slot, p, perMeal, used, wantDeals = if (deals.isEmpty()) 0 else GOOD_DEALS) }
+                ?.also { it.nutrition } // estimée ici, en parallèle, plutôt qu'à l'affichage
         }
         val first = slots.indices.map { i -> async(io) { fill(i, rotate = true).also { progress(done.incrementAndGet(), slots.size) } } }.awaitAll()
         // Case restée vide (ses recettes prises en même temps par d'autres cases) : un second essai, thèmes dans un autre ordre.
@@ -122,7 +125,8 @@ class Planner(
         }.filter { Diet.SANS_PORC !in p.diets || it != "porc" }.shuffled(random)
         // Aliments principaux en rabais cette semaine, cherchés avant les thèmes habituels.
         val banned = Ingredients.banned(p.diets) + p.avoid.map(Ingredients::normalize)
-        val onSale = MAIN.filter { food -> food !in banned && deals.any { Regex("""(?<!\p{L})${food}s?(?!\p{L})""").containsMatchIn(Ingredients.normalize(it.name)) } }
+        val names = deals.map { Ingredients.normalize(it.name) }
+        val onSale = MAIN.filter { food -> food !in banned && Regex("""(?<!\p{L})${food}s?(?!\p{L})""").let { re -> names.any(re::containsMatchIn) } }
         // Puis les aliments des recettes aimées, les plus fréquents d'abord.
         val liked = journal.likedFoods().filter { it !in banned }
         // Rabais et recettes aimées sont des aliments de plat principal : pas pour une entrée ou un dessert.
