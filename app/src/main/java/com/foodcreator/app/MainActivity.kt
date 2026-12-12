@@ -129,6 +129,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Préférences et matériel choisis la dernière fois (un nom inconnu, d'une ancienne version, est ignoré). */
+    val savedDiets get() = names("diets") { Diet.valueOf(it) }
+    val savedMissing get() = names("missing") { Equipment.valueOf(it) }
+    private fun <T> names(key: String, parse: (String) -> T) =
+        settings.getStringSet(key, emptySet()).orEmpty().mapNotNullTo(HashSet()) { runCatching { parse(it) }.getOrNull() }
+
     private fun savePostal(code: String) {
         if (code == postal) return
         postal = code
@@ -175,7 +181,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun generate(prefs: Preferences, week: Boolean, exclude: Set<String> = emptySet()) {
         savePostal(prefs.postalCode)
-        settings.edit().putInt("people", prefs.people).apply()
+        settings.edit().putInt("people", prefs.people)
+            .putStringSet("diets", prefs.diets.mapTo(HashSet()) { it.name })
+            .putStringSet("missing", prefs.missing.mapTo(HashSet()) { it.name }).apply()
         go(Screen.Loading(if (week) "Préparation de la semaine…" else "Recherche de 5 idées de repas…"))
         job?.cancel()
         job = viewModelScope.launch {
@@ -213,7 +221,7 @@ fun App(vm: MainViewModel = viewModel()) {
         TopMenu(vm)
         when (screen) {
             Screen.Home -> Home(vm)
-            is Screen.Form -> Form(screen.week, vm.postal) { vm.generate(it, screen.week) }
+            is Screen.Form -> Form(screen.week, vm.postal, vm.savedDiets, vm.savedMissing) { vm.generate(it, screen.week) }
             is Screen.Loading -> Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
                 CircularProgressIndicator(); Spacer(Modifier.height(16.dp)); Text(screen.text, style = MaterialTheme.typography.titleMedium)
             }
@@ -421,15 +429,15 @@ private fun EditRecipe(recipe: Recipe?, vm: MainViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> Unit) {
+private fun Form(week: Boolean, savedPostal: String, savedDiets: Set<Diet>, savedMissing: Set<Equipment>, onSubmit: (Preferences) -> Unit) {
     var people by rememberSaveable { mutableStateOf("2") }
     var budget by rememberSaveable { mutableStateOf(if (week) "150" else "20") }
-    var diets by rememberSaveable { mutableStateOf(setOf<Diet>()) }
+    var diets by rememberSaveable { mutableStateOf(savedDiets) }
     var avoid by rememberSaveable { mutableStateOf("") }
     var wish by rememberSaveable { mutableStateOf("") }
     var maxMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
     var course by rememberSaveable { mutableStateOf(Course.PLAT) }
-    var equipment by rememberSaveable { mutableStateOf(Equipment.entries.toSet()) }
+    var equipment by rememberSaveable { mutableStateOf(Equipment.entries.toSet() - savedMissing) }
     var postal by rememberSaveable { mutableStateOf(savedPostal) }
     val peopleN = people.toIntOrNull()?.takeIf { it in 1..20 }
     val budgetN = budget.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
