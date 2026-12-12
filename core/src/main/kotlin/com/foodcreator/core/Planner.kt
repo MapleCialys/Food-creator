@@ -43,7 +43,9 @@ class Planner(
     ): List<Meal> = coroutineScope {
         val used = Collections.synchronizedSet(exclude.toMutableSet())
         val done = AtomicInteger()
+        val tD = System.nanoTime()
         val deals = withContext(Dispatchers.IO) { runCatching { prices.deals(p.postalCode) }.getOrDefault(emptyList()) }
+        println("POPOTE deals ${(System.nanoTime() - tD) / 1_000_000} ms")
         val themes = Slot.entries.associateWith { themes(p, it, deals) }
         val io = Dispatchers.IO.limitedParallelism(5) // 5 : les 5 idées en même temps, sans inonder les sites de requêtes
         fun fill(i: Int, rotate: Boolean): Meal? {
@@ -76,6 +78,7 @@ class Planner(
      */
     private fun pick(theme: String, label: String, slot: Slot, p: Preferences, maxCost: Double, used: MutableSet<String>, wantDeals: Int): Meal? {
         // Ordre d'essai : mes recettes, puis les mieux notées, puis les autres au hasard.
+        val tS = System.nanoTime()
         val urls = (journal.search(theme) + recipes.search(theme)).distinct().filterNot(journal::disliked)
             .shuffled(random).sortedByDescending { (if (MyRecipes.isMine(it)) 10 else 0) + (journal.score(it) ?: 3) }
         var best: Meal? = null
@@ -83,14 +86,19 @@ class Planner(
         var tries = 0
         // Les recettes écartées (régime, temps, type de plat) ne comptent pas dans les essais, jusqu'à MAX_LOADS pages lues.
         // Lire une page prend environ une seconde : on en lit 4 à la fois, quitte à en lire jusqu'à 3 pour rien.
+        println("POPOTE search $theme ${(System.nanoTime() - tS) / 1_000_000} ms")
         pages@ for (batch in urls.filter { it !in used }.take(MAX_LOADS).chunked(4)) {
+            val tL = System.nanoTime()
             val loaded = batch.parallelStream().map { url -> journal.load(url) ?: recipes.load(url) }.collect(java.util.stream.Collectors.toList())
+            println("POPOTE load ${batch.size} ${(System.nanoTime() - tL) / 1_000_000} ms")
             for (r in loaded) {
                 if (r == null) continue
                 if (!Ingredients.allowed(r, p.diets, p.avoid)) continue
                 if (p.maxMinutes != null && (r.minutes ?: 0) > p.maxMinutes) continue
                 if (!fits(r, p, slot)) continue
+                val tP = System.nanoTime()
                 val meal = price(r, label, p.people, p.postalCode)
+                println("POPOTE price ${(System.nanoTime() - tP) / 1_000_000} ms")
                 if (meal.cost <= maxCost && (best == null || value(meal) > value(best))) best = meal
                 if (cheapest == null || meal.cost < cheapest.cost) cheapest = meal
                 if (best != null && best.deals >= wantDeals) break@pages
