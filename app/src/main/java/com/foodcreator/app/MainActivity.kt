@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.util.LruCache
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -567,12 +568,15 @@ private fun Options(s: Screen.Options, vm: MainViewModel) = Column(Modifier.fill
     }
 }
 
-// shortcut: pas de cache, l'image est retéléchargée à chaque affichage; passer à Coil si ça devient lent.
+// shortcut: cache en mémoire seulement (perdu à la fermeture de l'app); passer à Coil s'il faut un cache sur disque.
+private val images = LruCache<String, ImageBitmap>(60)
+
 @Composable
 private fun RemoteImage(url: String?, description: String, modifier: Modifier) {
-    val image by produceState<ImageBitmap?>(null, url) {
-        value = url?.let {
+    val image by produceState(url?.let(images::get), url) {
+        if (value == null) value = url?.let {
             withContext(Dispatchers.IO) { runCatching { URL(it).openStream().use(BitmapFactory::decodeStream)?.asImageBitmap() }.getOrNull() }
+                ?.also { bitmap -> images.put(it, bitmap) }
         }
     }
     image?.let { Image(it, description, modifier, contentScale = ContentScale.Crop) }
