@@ -89,14 +89,17 @@ data class Recipe(
 }
 
 /** Produit à l'épicerie. [estimated] = prix de repli, absent de la circulaire. */
-data class Product(val name: String, val price: Double, val url: String?, val estimated: Boolean = false, val store: String = "")
+data class Product(val name: String, val price: Double, val url: String?, val estimated: Boolean = false, val store: String = "",
+    /** Format du paquet en grammes (ou ml); null : inconnu. */
+    val grams: Double? = null)
 
-data class PricedIngredient(val line: String, val product: Product?, val pantry: Boolean)
+/** [cost] : part du prix du produit utilisée par la recette (quantité ÷ format); le prix entier si l'un des deux est inconnu. */
+data class PricedIngredient(val line: String, val product: Product?, val pantry: Boolean, val cost: Double = product?.price ?: 0.0)
 
 /** [store] : l'épicerie où tout est acheté; vide sans circulaire (prix estimés). */
 data class Meal(val label: String, val recipe: Recipe, val ingredients: List<PricedIngredient>, val scale: Double, val store: String = "") {
-    // shortcut: coût = prix des emballages × portions demandées / portions de la recette, pas de calcul au gramme.
-    val cost: Double get() = ingredients.sumOf { it.product?.price ?: 0.0 } * scale
+    /** Coût des quantités utilisées (pas ce qu'on paie à la caisse : un paquet entamé reste à la maison). */
+    val cost: Double get() = ingredients.sumOf { it.cost } * scale
     /** Calories et protéines par portion : celles du site, sinon estimées. */
     val nutrition: NutritionFacts? by lazy { recipe.nutrition ?: Nutrition.estimate(recipe) }
     /** Ingrédients dont le prix vient de la circulaire (en rabais cette semaine). */

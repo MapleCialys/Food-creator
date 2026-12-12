@@ -66,9 +66,22 @@ class FlippPrices(
         /** « bleuets | blueberries » à 3,99 → Product("bleuets", 3.99). Les articles sans prix (« 2 pour 5 $ ») sont ignorés. */
         fun parseItems(json: String, store: String = ""): List<Product> = JSONArray(json).objects().mapNotNull { o ->
             val price = o.optDouble("price").takeIf { it > 0 } ?: return@mapNotNull null
-            val name = o.optString("name").substringBefore(" | ").trim().ifEmpty { return@mapNotNull null }
-            Product(name, price, null, store = store)
+            val full = o.optString("name")
+            val name = full.substringBefore(" | ").trim().ifEmpty { return@mapNotNull null }
+            Product(name, price, null, store = store, grams = grams(full))
         }
+
+        /** Format écrit dans le nom (souvent dans la partie anglaise) : « 227 g », « 2.5lb », « 162-200 G » (le plus petit), « 12 x 355 ml ». */
+        // shortcut: un prix au lb sans format écrit (« poitrines de poulet ») prend le format type de Fallback.
+        fun grams(name: String): Double? = SIZE.find(name)?.let { m ->
+            val each = m.groupValues[2].replace(',', '.').toDouble() * when (m.groupValues[3].lowercase()) {
+                "kg", "l" -> 1000.0
+                "lb", "lbs" -> 454.0
+                else -> 1.0
+            }
+            each * (m.groupValues[1].toIntOrNull() ?: 1)
+        }?.takeIf { it > 0 }
+        private val SIZE = Regex("""(?:(\d+)\s*[x×]\s*)?(\d+(?:[.,]\d+)?)(?:\s*-\s*\d+(?:[.,]\d+)?)?\s*(kg|g|ml|l|lbs?)(?![\p{L}])""", RegexOption.IGNORE_CASE)
 
         /**
          * Le moins cher des produits qui commencent par [query] (« pâte de tomates » n'est pas des tomates) et qui contiennent
@@ -121,8 +134,30 @@ object Fallback {
     private const val DEFAULT = 4.0
     val FOODS: Set<String> get() = PRICES.keys
 
+    // Format type (g ou ml) du paquet acheté au prix de PRICES, pour compter seulement la part utilisée.
+    private val PACKAGES = mapOf(
+        "poulet" to 1000, "boeuf" to 1000, "porc" to 1000, "veau" to 500, "agneau" to 500, "dinde" to 1000, "jambon" to 175,
+        "bacon" to 375, "saucisse" to 500, "saumon" to 450, "crevette" to 340, "thon" to 170, "poisson" to 400, "tofu" to 454,
+        "oeuf" to 600, "lait de coco" to 400, "lait coco" to 400, "lait" to 2000, "beurre" to 454, "creme" to 473, "fromage" to 400,
+        "parmesan" to 200, "mozzarella" to 340, "cheddar" to 400, "feta" to 200, "yogourt" to 650, "riz" to 2000, "pates" to 900,
+        "spaghetti" to 900, "nouilles" to 400, "farine" to 2500, "sucre" to 2000, "pain" to 675, "tortilla" to 450, "quinoa" to 900,
+        "avoine" to 1000, "pois chiches" to 540, "lentilles" to 540, "haricots" to 540, "tomates en conserve" to 796,
+        "pate de tomates" to 156, "bouillon" to 900, "sauce soya" to 500, "oignon" to 1360, "ail" to 150, "carotte" to 908,
+        "pomme de terre" to 2270, "patate" to 2270, "tomate" to 600, "poivron" to 300, "brocoli" to 400, "chou" to 1500,
+        "laitue" to 400, "epinards" to 300, "champignon" to 227, "courgette" to 400, "concombre" to 300, "celeri" to 700,
+        "mais" to 341, "avocat" to 170, "citron" to 100, "lime" to 60, "pomme" to 1360, "banane" to 1000, "persil" to 60,
+        "coriandre" to 60, "basilic" to 30, "miel" to 500, "moutarde" to 400, "mayonnaise" to 890, "ketchup" to 1000,
+        "vinaigre" to 1000, "sirop d'erable" to 540, "noix" to 200, "amande" to 200, "arachide" to 400, "gingembre" to 150,
+        "cumin" to 40, "paprika" to 40, "cari" to 40, "origan" to 20, "thym" to 20, "cannelle" to 40,
+    )
+
+    private fun key(keyword: String, keys: Set<String>) = keys.firstOrNull { keyword.startsWith(it) } ?: keys.firstOrNull { it in keyword }
+
     fun estimate(keyword: String): Product {
-        val key = PRICES.keys.firstOrNull { keyword.startsWith(it) } ?: PRICES.keys.firstOrNull { it in keyword }
-        return Product(keyword, key?.let { PRICES.getValue(it) } ?: DEFAULT, null, estimated = true)
+        val key = key(keyword, PRICES.keys)
+        return Product(keyword, key?.let { PRICES.getValue(it) } ?: DEFAULT, null, estimated = true, grams = packageGrams(keyword))
     }
+
+    /** Format type du paquet de cet aliment; null s'il n'est pas dans la table. */
+    fun packageGrams(keyword: String): Double? = key(keyword, PACKAGES.keys)?.let { PACKAGES.getValue(it).toDouble() }
 }

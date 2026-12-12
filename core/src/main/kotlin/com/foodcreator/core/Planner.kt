@@ -62,16 +62,26 @@ class Planner(
     }
 
     /** Le repas acheté dans [store], ou sinon dans l'épicerie où il coûte le moins (à coût égal, celle qui a le plus de rabais). */
-    fun price(recipe: Recipe, label: String, people: Int, postalCode: String = "", store: String? = null): Meal =
-        (store?.let(::listOf) ?: prices.stores).map { s ->
-            val ingredients = recipe.ingredients.map { line ->
-                if (Ingredients.isPantry(line)) PricedIngredient(line, null, pantry = true)
-                else PricedIngredient(line, prices.find(Ingredients.keyword(line), postalCode, s), pantry = false)
+    fun price(recipe: Recipe, label: String, people: Int, postalCode: String = "", store: String? = null): Meal {
+        // Lu une fois par ligne, pas une fois par épicerie.
+        val lines = recipe.ingredients.map { line ->
+            // null : garde-manger; NaN : quantité illisible (« 1 botte de coriandre »).
+            Triple(line, Ingredients.keyword(line), if (Ingredients.isPantry(line)) null else Nutrition.grams(line) ?: Double.NaN)
+        }
+        return (store?.let(::listOf) ?: prices.stores).map { s ->
+            val ingredients = lines.map { (line, keyword, grams) ->
+                if (grams == null) PricedIngredient(line, null, pantry = true)
+                else prices.find(keyword, postalCode, s).let { p ->
+                    // Part utilisée du paquet; quantité ou format inconnus : le paquet entier, comme avant.
+                    val used = (p?.grams ?: Fallback.packageGrams(keyword))?.let { pkg -> grams / pkg }?.takeIf { !it.isNaN() } ?: 1.0
+                    PricedIngredient(line, p, pantry = false, cost = (p?.price ?: 0.0) * used)
+                }
             }
             Meal(label, recipe, ingredients, people.toDouble() / (recipe.servings ?: 4),
                 store = if (ingredients.any { it.product?.estimated == false }) s else "")
         }.let { all -> all.filter { it.store.isNotEmpty() }.ifEmpty { all } } // une épicerie sans circulaire n'a que des prix estimés
             .minWith(compareBy<Meal> { it.cost }.thenByDescending { it.deals })
+    }
 
     /**
      * Recette du thème dans le budget qui a le plus d'ingrédients en rabais (on s'arrête dès [wantDeals]),

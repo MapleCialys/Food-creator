@@ -51,6 +51,8 @@ object Nutrition {
         "pomme" to Food(52.0, 0.3, 180.0), "banane" to Food(89.0, 1.1, 120.0), "noix" to Food(650.0, 15.0),
         "amande" to Food(580.0, 21.0), "arachide" to Food(570.0, 26.0),
     ).entries.sortedByDescending { it.key.length }.map { it.key to it.value }
+    // Compilées une fois : chaque ligne de chaque recette candidate passe ici.
+    private val FOOD_PATTERNS = FOODS.map { (k, f) -> Triple(k, f, Regex("""(?<!\p{L})${k.split(' ').joinToString(" ") { Regex.escape(it) + "s?" }}(?!\p{L})""")) }
 
     // Grammes par unité; les volumes comptent 1 g/ml.
     private val UNITS = listOf(
@@ -59,7 +61,7 @@ object Nutrition {
         "c\\. a soupe" to 15.0, "c\\. a s\\.?" to 15.0, "cuilleres? a soupe" to 15.0, "cs" to 15.0,
         "c\\. a the" to 5.0, "c\\. a cafe" to 5.0, "c\\. a t\\.?" to 5.0, "cuilleres? a (?:the|cafe)" to 5.0, "cc" to 5.0,
         "pincees?" to 0.5,
-    )
+    ).map { (u, g) -> Regex("""^(?:$u)(?![\p{L}])""") to g }
     private val QUANTITY = Regex("""^\s*(\d+(?:[.,]\d+)?(?:\s+[½¼¾⅓⅔])?|[½¼¾⅓⅔]|\d+/\d+)\s*(.*)$""")
     private val FRACTIONS = mapOf("½" to 0.5, "¼" to 0.25, "¾" to 0.75, "⅓" to 1.0 / 3, "⅔" to 2.0 / 3)
 
@@ -77,10 +79,8 @@ object Nutrition {
      */
     private fun food(line: String): Food? {
         val kw = Ingredients.keyword(line)
-        val (key, food) = FOODS.mapNotNull { (k, f) ->
-            // Chaque mot peut être au pluriel : « poitrines de poulet » est une « poitrine de poulet ».
-            Regex("""(?<!\p{L})${k.split(' ').joinToString(" ") { Regex.escape(it) + "s?" }}(?!\p{L})""").find(kw)?.let { Triple(it.range.first, k, f) }
-        }.minWithOrNull(compareBy({ it.first }, { -it.second.length }))?.let { it.second to it.third } ?: return null
+        // Chaque mot peut être au pluriel : « poitrines de poulet » est une « poitrine de poulet ».
+        val (key, food) = FOOD_PATTERNS.mapNotNull { (k, f, re) -> re.find(kw)?.let { Triple(it.range.first, k, f) } }.minWithOrNull(compareBy({ it.first }, { -it.second.length }))?.let { it.second to it.third } ?: return null
         return CANNED[key]?.takeIf { CANNED_WORDS.containsMatchIn(Ingredients.normalize(line)) } ?: food
     }
 
@@ -89,13 +89,16 @@ object Nutrition {
         val m = QUANTITY.find(Ingredients.normalize(line).replace('\t', ' ')) ?: return null
         val qty = runCatching { number(m.groupValues[1]) }.getOrNull() ?: return null
         val rest = m.groupValues[2]
-        val unit = UNITS.firstOrNull { (u, _) -> Regex("""^(?:$u)(?![\p{L}])""").containsMatchIn(rest) }
+        val unit = UNITS.firstOrNull { (re, _) -> re.containsMatchIn(rest) }
         if (unit != null) return qty * unit.second
         // « 1 rôti de 1,5 kg », « 1 boîte de 540 ml » : le poids écrit plus loin dans la ligne vaut pour chaque pièce.
         val inner = Regex("""(\d+(?:[.,]\d+)?)\s*(kg|g|lbs?|ml|l)(?!\p{L})""").find(rest)
-        val each = inner?.let { m -> m.groupValues[1].replace(',', '.').toDouble() * UNITS.first { (u, _) -> Regex("^(?:$u)$").matches(m.groupValues[2]) }.second }
+        val each = inner?.let { m -> m.groupValues[1].replace(',', '.').toDouble() * UNITS.first { (re, _) -> re.matches(m.groupValues[2]) }.second }
         return (each ?: food?.pieceGrams)?.let { qty * it }
     }
+
+    /** Grammes (ou ml) d'une ligne d'ingrédient; null si la quantité n'est pas lisible. */
+    fun grams(line: String): Double? = grams(Ingredients.normalize(line), food(Ingredients.normalize(line)))
 
     /** Par portion; null si moins de 60 % des ingrédients (hors garde-manger) sont reconnus. */
     fun estimate(recipe: Recipe): NutritionFacts? {
