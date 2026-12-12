@@ -69,6 +69,21 @@ class CoreTest {
         assertTrue(Ingredients.allowed(recipe("30 ml de pâte de tomates"), setOf(Diet.SANS_GLUTEN), emptyList()))
         assertFalse(Ingredients.allowed(recipe("250 g de pâtes"), setOf(Diet.SANS_GLUTEN), emptyList()))
         assertFalse(Ingredients.allowed(recipe("1 Coriandre fraîche"), emptySet(), listOf("coriandre")))
+        val shrimp = recipe("300 g de crevettes")
+        assertTrue(Ingredients.allowed(shrimp, setOf(Diet.SANS_POISSON), emptyList()))
+        assertFalse(Ingredients.allowed(shrimp, setOf(Diet.SANS_FRUITS_DE_MER), emptyList()))
+        assertFalse(Ingredients.allowed(recipe("1 filet de saumon"), setOf(Diet.SANS_POISSON), emptyList()))
+        assertFalse(Ingredients.allowed(recipe("2 œufs"), setOf(Diet.SANS_OEUFS), emptyList()))
+        assertFalse(Ingredients.allowed(recipe("125 ml de vin blanc"), setOf(Diet.SANS_ALCOOL), emptyList()))
+        assertTrue(Ingredients.allowed(recipe("15 ml de vinaigre de vin rouge", "1 c. à thé de gingembre"), setOf(Diet.SANS_ALCOOL), emptyList()))
+        assertFalse(Ingredients.allowed(recipe("1 bloc de tofu"), setOf(Diet.SANS_SOYA), emptyList()))
+        assertFalse(Ingredients.allowed(recipe("500 g de bœuf haché"), setOf(Diet.SANS_BOEUF), emptyList()))
+    }
+
+    @Test fun equipmentFromSteps() {
+        val stew = recipe("1 kg de boeuf").copy(title = "Bœuf braisé", steps = listOf("Déposer dans la mijoteuse.", "Passer la sauce au mélangeur."))
+        assertEquals(setOf(Equipment.MIJOTEUSE, Equipment.MELANGEUR), Equipment.needed(stew))
+        assertEquals(emptySet(), Equipment.needed(recipe("1 oignon").copy(steps = listOf("Mélanger au fouet."))))
     }
 
     private val flippData = """{"flyers":[
