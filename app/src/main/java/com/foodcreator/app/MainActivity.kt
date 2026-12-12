@@ -86,7 +86,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val settings = app.getSharedPreferences("popote", Context.MODE_PRIVATE)
     private val prices = FlippPrices()
     private val journal = RecipeJournal(settings.getString("carnet", "[]") ?: "[]")
-    private val planner = Planner(CombinedRecipes(listOf(myRecipes, WebRecipes())), prices, journal = journal)
+    private val readFile = app.filesDir.resolve("recettes-lues.json")
+    private val web = WebRecipes(cached = { runCatching { readFile.readText() }.getOrDefault("{}") })
+    private val planner = Planner(CombinedRecipes(listOf(myRecipes, web)), prices, journal = journal)
     /** Favoris, recettes choisies et notes. */
     var saved by mutableStateOf(journal.list())
         private set
@@ -186,6 +188,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else planner.options(prefs, exclude = exclude, progress = progress).takeIf { it.isNotEmpty() }
                     ?.let { Screen.Options(it, prefs, exclude + it.map { m -> m.recipe.url }) }
             }.getOrNull()
+            withContext(Dispatchers.IO) { runCatching { readFile.writeText(web.cacheJson()) } }
             replaceLoading(result ?: Screen.Error("Aucune recette trouvée. Vérifiez la connexion Internet ou assouplissez vos critères."))
         }
     }

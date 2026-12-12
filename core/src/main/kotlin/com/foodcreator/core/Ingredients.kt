@@ -6,7 +6,8 @@ import java.util.Locale
 object Ingredients {
     fun normalize(s: String): String = Normalizer.normalize(
         s.lowercase(Locale.CANADA_FRENCH).replace("œ", "oe").replace('’', '\''), Normalizer.Form.NFD,
-    ).replace(Regex("""\p{M}"""), "")
+    ).replace(MARKS, "")
+    private val MARKS = Regex("""\p{M}""")
 
     private val UNITS = listOf(
         "c\\. a soupe", "c\\. a the", "c\\. a cafe", "c\\. a s\\.", "c\\. a t\\.", "c\\.a\\.s\\.?", "c\\.a\\.t\\.?", "cs", "cc",

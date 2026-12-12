@@ -56,7 +56,16 @@ class WebRecipes(
     private val sites: List<RecipeSite> = RecipeSite.DEFAULTS,
     private val fetchText: (String) -> String = Http::text,
     private val fetch: (String) -> Document = Http::get,
+    /** Recettes lues lors des ouvertures précédentes ([cacheJson]); lu au premier chargement, hors du fil de l'écran. */
+    private val cached: () -> String = { "{}" },
 ) : RecipeProvider {
+    // C'est la lecture des pages qui prend le temps : une recette lue une fois est gardée.
+    // shortcut: jamais rafraîchie; effacer les données de l'app si un site corrige une recette.
+    private val loaded: MutableMap<String, Recipe> by lazy {
+        val map = LinkedHashMap<String, Recipe>()
+        runCatching { JSONObject(cached()).let { o -> o.keys().forEach { map[it] = recipeFromJson(o.getJSONObject(it)) } } } // cache abîmé : on repart à vide
+        java.util.Collections.synchronizedMap(map)
+    }
     private val searches = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
     /** Liens de toutes les sources, entrelacés pour varier les sites, gardés pour la session. Un site en panne est ignoré. */
@@ -65,7 +74,13 @@ class WebRecipes(
         (0 until (perSite.maxOfOrNull { it.size } ?: 0)).flatMap { i -> perSite.mapNotNull { it.getOrNull(i) } }
     }
 
-    override fun load(url: String): Recipe? = runCatching { JsonLd.parseRecipe(fetch(url), url) }.getOrNull()
+    override fun load(url: String): Recipe? =
+        loaded[url] ?: runCatching { JsonLd.parseRecipe(fetch(url), url) }.getOrNull()?.also { loaded[url] = it }
+
+    /** Les [max] dernières recettes lues, à redonner à [cached] à la prochaine ouverture. */
+    fun cacheJson(max: Int = 500): String = synchronized(loaded) {
+        JSONObject().apply { loaded.entries.toList().takeLast(max).forEach { (url, r) -> put(url, recipeToJson(r)) } }.toString()
+    }
 }
 
 /** Plusieurs sources de recettes : les recherches sont mises bout à bout, la première qui connaît l'adresse la charge. */
