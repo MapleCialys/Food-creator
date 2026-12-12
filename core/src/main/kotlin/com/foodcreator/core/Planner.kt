@@ -92,6 +92,7 @@ class Planner(
                 if (r == null) continue
                 if (!Ingredients.allowed(r, p.diets, p.avoid)) continue
                 if (p.maxMinutes != null && (r.minutes ?: 0) > p.maxMinutes) continue
+                if (Equipment.needed(r).any { it in p.missing }) continue
                 if (!fits(r, p, slot)) continue
                 val meal = price(r, label, p.people, p.postalCode)
                 if (meal.cost <= maxCost && (best == null || value(meal) > value(best))) best = meal

@@ -429,6 +429,7 @@ private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> 
     var wish by rememberSaveable { mutableStateOf("") }
     var maxMinutes by rememberSaveable { mutableStateOf<Int?>(null) }
     var course by rememberSaveable { mutableStateOf(Course.PLAT) }
+    var equipment by rememberSaveable { mutableStateOf(Equipment.entries.toSet()) }
     var postal by rememberSaveable { mutableStateOf(savedPostal) }
     val peopleN = people.toIntOrNull()?.takeIf { it in 1..20 }
     val budgetN = budget.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
@@ -449,6 +450,12 @@ private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> 
                 FilterChip(d in diets, { diets = if (d in diets) diets - d else diets + d }, { Text(d.label) })
             }
         }
+        Text("Matériel disponible", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Equipment.entries.forEach { e ->
+                FilterChip(e in equipment, { equipment = if (e in equipment) equipment - e else equipment + e }, { Text(e.label) })
+            }
+        }
         if (!week) {
             Text("Type de plat", style = MaterialTheme.typography.titleSmall)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -462,7 +469,7 @@ private fun Form(week: Boolean, savedPostal: String, onSubmit: (Preferences) -> 
         OutlinedTextField(avoid, { avoid = it }, Modifier.fillMaxWidth(), label = { Text("Ingrédients à éviter (séparés par des virgules)") })
         OutlinedTextField(wish, { wish = it }, Modifier.fillMaxWidth(), label = { Text("Une envie ? (ex. : poulet, mexicain)") }, singleLine = true)
         Button(
-            { onSubmit(Preferences(peopleN!!, budgetN!!, diets, avoid.split(',').map { it.trim() }.filter { it.isNotEmpty() }, maxMinutes, wish, postal.trim(), course.takeUnless { week })) },
+            { onSubmit(Preferences(peopleN!!, budgetN!!, diets, avoid.split(',').map { it.trim() }.filter { it.isNotEmpty() }, maxMinutes, wish, postal.trim(), course.takeUnless { week }, Equipment.entries.toSet() - equipment)) },
             Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = peopleN != null && budgetN != null && postalOk,
         ) { Text("Générer", style = MaterialTheme.typography.titleMedium) }
     }

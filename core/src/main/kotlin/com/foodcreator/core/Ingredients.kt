@@ -67,8 +67,14 @@ object Ingredients {
     // Racines de mots interdites par régime. Les exceptions sont retirées avant la vérification.
     private val MEAT = listOf("boeuf", "porc", "poulet", "veau", "agneau", "jambon", "bacon", "saucisse", "dinde", "canard",
         "chorizo", "prosciutto", "pancetta", "lardon", "viande", "cuisse", "pepperoni", "salami", "merguez", "steak", "bouillon de poulet", "bouillon de boeuf")
-    private val SEAFOOD = listOf("poisson", "saumon", "thon", "crevette", "morue", "tilapia", "petoncle", "homard", "crabe",
-        "moule", "aiglefin", "truite", "sardine", "anchois", "calmar", "fruits de mer", "sauce de poisson")
+    private val FISH = listOf("poisson", "saumon", "thon", "morue", "tilapia", "aiglefin", "truite", "sardine", "anchois",
+        "sauce de poisson", "maquereau", "fletan", "sole", "dore", "perchaude")
+    private val SHELLFISH = listOf("crevette", "petoncle", "homard", "crabe", "moule", "calmar", "fruits de mer", "huitre", "palourde")
+    private val SEAFOOD = FISH + SHELLFISH
+    private val BEEF = listOf("boeuf", "veau", "steak", "bouillon de boeuf", "bavette", "surlonge", "faux-filet")
+    private val SOY = listOf("soya", "soja", "tofu", "edamame", "tempeh", "miso", "sauce soya", "tamari")
+    private val ALCOHOL = listOf("vin", "biere", "rhum", "vodka", "cognac", "porto", "brandy", "whisky", "liqueur", "tequila",
+        "gin", "calvados", "cidre", "sake", "marsala", "xeres", "kirsch", "grand marnier", "bourbon")
     private val PORK = listOf("porc", "jambon", "bacon", "saucisse", "chorizo", "prosciutto", "pancetta", "lardon", "pepperoni", "salami")
     private val DAIRY = listOf("lait", "creme", "beurre", "fromage", "yogourt", "yaourt", "parmesan", "mozzarella", "cheddar",
         "ricotta", "feta", "mascarpone", "gruyere", "babeurre", "ghee", "brie", "emmental")
@@ -81,6 +87,8 @@ object Ingredients {
         "lait de soya", "lait vegetal", "beurre d'arachide", "beurre de noix", "beurre d'amande", "pate de tomates",
         "pate de tomate", "pate de cari", "pate de curry", "pate de miso", "nouilles de riz", "vermicelles de riz",
         "noix de muscade", "ble d'inde")
+    // Toujours permis : le vinaigre de vin ne contient plus d'alcool.
+    private val HARMLESS = listOf("vinaigre de vin", "vinaigre de cidre", "vinaigre de xeres")
 
     fun banned(diets: Set<Diet>): List<String> = diets.flatMap {
         when (it) {
@@ -91,6 +99,12 @@ object Ingredients {
             Diet.SANS_GLUTEN -> GLUTEN
             Diet.SANS_LACTOSE -> DAIRY
             Diet.SANS_NOIX -> NUTS
+            Diet.SANS_POISSON -> FISH
+            Diet.SANS_FRUITS_DE_MER -> SHELLFISH
+            Diet.SANS_BOEUF -> BEEF
+            Diet.SANS_OEUFS -> listOf("oeuf")
+            Diet.SANS_SOYA -> SOY
+            Diet.SANS_ALCOOL -> ALCOHOL
         }
     }
 
@@ -100,7 +114,7 @@ object Ingredients {
         // Une exception (« beurre d'arachide ») excuse son premier mot seulement : elle reste interdite sans noix.
         val exceptions = EXCEPTIONS.filter { e -> words.none { w -> w != e.substringBefore(' ') && hasWord(e, w) } }
         return recipe.ingredients.none { line ->
-            val n = exceptions.fold(normalize(line)) { acc, e -> acc.replace(e, " ") }
+            val n = (HARMLESS + exceptions).fold(normalize(line)) { acc, e -> acc.replace(e, " ") }
             words.any { hasWord(n, it) }
         }
     }

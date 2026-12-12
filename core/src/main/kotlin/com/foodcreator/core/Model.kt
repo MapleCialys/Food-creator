@@ -8,6 +8,32 @@ enum class Diet(val label: String) {
     SANS_GLUTEN("Sans gluten"),
     SANS_LACTOSE("Sans lactose"),
     SANS_NOIX("Sans noix"),
+    SANS_POISSON("Sans poisson"),
+    SANS_FRUITS_DE_MER("Sans fruits de mer"),
+    SANS_BOEUF("Sans bœuf"),
+    SANS_OEUFS("Sans œufs"),
+    SANS_SOYA("Sans soya"),
+    SANS_ALCOOL("Sans alcool"),
+}
+
+/** Appareils qu'une recette peut demander; le four et la cuisinière sont tenus pour acquis. */
+enum class Equipment(val label: String, words: String) {
+    MIJOTEUSE("Mijoteuse", "mijoteuse|slow cooker|crock-pot"),
+    MELANGEUR("Mélangeur", "melangeur|blender|mixeur"),
+    ROBOT("Robot culinaire", "robot culinaire|robot de cuisine|robot menager|thermomix"),
+    BATTEUR("Batteur électrique", "batteur|fouet electrique|robot patissier"),
+    FRITEUSE_AIR("Friteuse à air", "friteuse a air|air fryer|airfryer"),
+    AUTOCUISEUR("Autocuiseur", "autocuiseur|instant pot|cocotte-minute|multicuiseur"),
+    BARBECUE("Barbecue", "barbecue|bbq");
+
+    private val regex = Regex("""(?<!\p{L})(?:$words)s?(?!\p{L})""")
+
+    companion object {
+        /** Appareils nommés dans le titre ou les étapes. */
+        // shortcut: mots-clés seulement; une recette qui offre la mijoteuse « en variante » est quand même écartée.
+        fun needed(r: Recipe): Set<Equipment> = Ingredients.normalize(r.title + "\n" + r.steps.joinToString("\n"))
+            .let { text -> entries.filterTo(HashSet()) { it.regex.containsMatchIn(text) } }
+    }
 }
 
 enum class Course(val label: String) {
@@ -41,6 +67,8 @@ data class Preferences(
     val postalCode: String = "",
     /** Seulement ce type de plat; null : pas de filtre (mode semaine). */
     val course: Course? = null,
+    /** Appareils absents de la cuisine : les recettes qui en ont besoin sont écartées. */
+    val missing: Set<Equipment> = emptySet(),
 )
 
 data class Recipe(
