@@ -220,6 +220,19 @@ class CoreTest {
         assertEquals(3000, one("1 rôti de boeuf de 1,5 kg").kcal)
     }
 
+    @Test fun recipesReadOnceThenCached() {
+        val html = """<script type="application/ld+json">{"@type":"Recipe","name":"Chili","recipeIngredient":["1 lb boeuf haché"]}</script>"""
+        var fetches = 0
+        val web = WebRecipes(sites = emptyList(), fetch = { fetches++; Jsoup.parse(html) })
+        assertEquals("Chili", web.load("https://ex.com/chili")!!.title)
+        web.load("https://ex.com/chili")
+        assertEquals(1, fetches)
+        // Prochaine ouverture : relue du cache, sans Internet.
+        val again = WebRecipes(sites = emptyList(), fetch = { error("hors ligne") }, cached = { web.cacheJson() })
+        assertEquals(listOf("1 lb boeuf haché"), again.load("https://ex.com/chili")!!.ingredients)
+        assertEquals(null, WebRecipes(sites = emptyList(), fetch = { error("hors ligne") }, cached = { "abîmé" }).load("https://ex.com/chili"))
+    }
+
     @Test fun readsSiteNutrition() {
         val html = """<script type="application/ld+json">{"@type":"Recipe","name":"Filet de poulet au curry","recipeYield":"4 personnes",
             "recipeIngredient":["4 filets de poulet"],"nutrition":{"@type":"NutritionInformation","calories":"325 calories","proteinContent":"50 g"}}</script>"""

@@ -45,7 +45,7 @@ class Planner(
         val done = AtomicInteger()
         val deals = withContext(Dispatchers.IO) { runCatching { prices.deals(p.postalCode) }.getOrDefault(emptyList()) }
         val themes = Slot.entries.associateWith { themes(p, it, deals) }
-        val io = Dispatchers.IO.limitedParallelism(4) // pour ne pas inonder les sites de requêtes
+        val io = Dispatchers.IO.limitedParallelism(5) // 5 : les 5 idées en même temps, sans inonder les sites de requêtes
         fun fill(i: Int, rotate: Boolean): Meal? {
             val (label, slot) = slots[i]
             val list = themes.getValue(slot)
