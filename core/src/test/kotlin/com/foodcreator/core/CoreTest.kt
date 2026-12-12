@@ -122,7 +122,7 @@ class CoreTest {
         assertEquals(10.0, Nutrition.grams("2 gousses d'ail"))
         assertEquals(null, Nutrition.grams("1 botte de coriandre"))
 
-        val urls = mutableListOf<String>()
+        val urls = java.util.Collections.synchronizedList(mutableListOf<String>()) // circulaires lues en parallèle
         // Maxi vend le poulet moins cher que Super C.
         val prices = FlippPrices { url -> urls += url; when { "/data?" in url -> flippData; "/flyers/2/" in url -> flippItems.replace("9.99", "8.49"); else -> flippItems } }
         assertEquals(8.49, prices.find("poitrines de poulet", "h2x 1y4")!!.price)
