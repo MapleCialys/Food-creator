@@ -122,7 +122,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var deals by mutableStateOf<List<Product>?>(null)
         private set
 
-    init { loadDeals() }
+    /** Numéro de la version publiée plus récente que celle installée; null : à jour ou pas de réseau. */
+    var update by mutableStateOf<Int?>(null)
+        private set
+
+    init {
+        loadDeals()
+        viewModelScope.launch {
+            val installed = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0))
+            update = withContext(Dispatchers.IO) {
+                runCatching { org.json.JSONObject(Http.text(RELEASES)).getString("tag_name").removePrefix("build-").toInt() }.getOrNull()
+            }?.takeIf { it > installed }
+        }
+    }
 
     private fun loadDeals() {
         val code = postal.takeIf { it.isNotBlank() } ?: return
@@ -228,6 +240,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val RELEASES = "https://api.github.com/repos/MapleCialys/Food-creator/releases/latest"
+private const val APK = "https://github.com/MapleCialys/Food-creator/releases/latest/download/FoodCreator.apk"
+
 private val money: NumberFormat = NumberFormat.getCurrencyInstance(Locale.CANADA_FRENCH)
 private fun Double.money() = money.format(this)
 
@@ -287,6 +302,11 @@ private fun Home(vm: MainViewModel) = Column(Modifier.fillMaxSize().verticalScro
     Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Popote", style = MaterialTheme.typography.titleMedium, color = c.primary)
         Text("Qu'est-ce qu'on mange cette semaine ?", style = MaterialTheme.typography.headlineLarge)
+    }
+    vm.update?.let { build ->
+        val uri = LocalUriHandler.current
+        // Le navigateur télécharge l'APK; Android l'installe par-dessus (même signature), sans effacer les données.
+        Button({ uri.openUri(APK) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Mise à jour disponible (build $build) : installer") }
     }
     Surface(shape = MaterialTheme.shapes.medium, color = c.tertiaryContainer, contentColor = c.onTertiaryContainer) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
