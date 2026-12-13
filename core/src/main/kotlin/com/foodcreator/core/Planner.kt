@@ -30,6 +30,15 @@ class Planner(
         rotateEvery = 2, progress = progress,
     ).let { meals -> withContext(Dispatchers.IO) { oneStore(meals, p) } }
 
+    /** Un autre repas pour la case [i] de la semaine, acheté dans la même épicerie; null si rien d'autre n'est trouvé. */
+    suspend fun replace(week: List<Meal>, i: Int, p: Preferences): Meal? {
+        val old = week[i]
+        val slot = if (old.label.endsWith(Slot.MIDI.name.lowercase())) Slot.MIDI else Slot.SOIR
+        val meal = plan(p, listOf(old.label to slot), p.budget / 14, week.mapTo(HashSet()) { it.recipe.url }, rotateEvery = 0).firstOrNull()
+            ?: return null
+        return withContext(Dispatchers.IO) { price(meal.recipe, old.label, p.people, p.postalCode, old.store.ifEmpty { null }).also { it.nutrition } }
+    }
+
     /** Toute la semaine dans l'épicerie où elle coûte le moins (un seul arrêt). */
     fun oneStore(meals: List<Meal>, p: Preferences): List<Meal> = prices.stores
         .map { s -> meals.map { price(it.recipe, it.label, p.people, p.postalCode, s) } }

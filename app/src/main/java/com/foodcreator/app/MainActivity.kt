@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.widget.Toast
 import android.util.LruCache
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -15,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.background
@@ -175,6 +177,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mine = myRecipes.list()
         val json = myRecipes.toJson()
         viewModelScope.launch(Dispatchers.IO) { file.writeText(json) }
+    }
+
+    /** Case de la semaine en cours de remplacement; null : aucune. */
+    var replacing by mutableStateOf<Int?>(null)
+        private set
+
+    fun replaceMeal(s: Screen.Week, i: Int) {
+        if (replacing != null) return
+        replacing = i
+        viewModelScope.launch {
+            val meal = runCatching { planner.replace(s.meals, i, s.prefs) }.getOrNull()
+            replacing = null
+            val at = stack.indexOf(s)
+            if (meal != null && at >= 0) stack[at] = s.copy(meals = s.meals.toMutableList().also { it[i] = meal })
+            else if (meal == null) Toast.makeText(getApplication(), "Aucun autre repas trouvé", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun replaceLoading(s: Screen) { if (stack.lastOrNull() is Screen.Loading) stack[stack.lastIndex] = s }
@@ -530,7 +548,7 @@ private fun WeekPlan(s: Screen.Week, vm: MainViewModel) = Column(Modifier.fillMa
     Spacer(Modifier.height(8.dp))
     Button({ vm.go(Screen.Shopping(s.meals)) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Liste d'épicerie", style = MaterialTheme.typography.titleMedium) }
     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
-        items(s.meals) { m ->
+        itemsIndexed(s.meals) { i, m ->
             PopoteCard({ vm.go(Screen.Detail(m)) }) {
               Box(Modifier.fillMaxWidth()) {
                 // Photo en haut à droite, fondue vers la gauche et vers le bas dans le fond de la carte.
@@ -547,6 +565,11 @@ private fun WeekPlan(s: Screen.Week, vm: MainViewModel) = Column(Modifier.fillMa
                         Text(m.recipe.title, style = MaterialTheme.typography.titleMedium)
                         nutrition(m)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         DealPill(m)
+                        if (vm.replacing == i) Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text("Recherche d'un autre repas…", style = MaterialTheme.typography.labelLarge)
+                        }
+                        else OutlinedButton({ vm.replaceMeal(s, i) }, Modifier.heightIn(min = 48.dp), enabled = vm.replacing == null) { Text("Remplacer") }
                     }
                     // Fonds opaques : prix et cœur restent lisibles par-dessus la photo.
                     Pill(m.cost.money(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
