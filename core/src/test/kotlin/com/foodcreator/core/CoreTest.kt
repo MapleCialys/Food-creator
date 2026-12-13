@@ -300,6 +300,16 @@ class CoreTest {
         assertEquals(listOf("oignon", "tofu"), Planner.shoppingList(week).map { it.first.name })
     }
 
+    @Test fun replacesOneMealOfTheWeek() = runBlocking {
+        val planner = Planner(FakeRecipes(), FakePrices, Random(7))
+        val p = Preferences(people = 2, budget = 150.0, diets = setOf(Diet.VEGETARIEN))
+        val week = planner.week(p)
+        val next = planner.replace(week, 3, p)!!
+        assertEquals(week[3].label, next.label)
+        assertTrue(next.recipe.url !in week.map { it.recipe.url })
+        assertTrue(next.ingredients.none { "poulet" in it.line })
+    }
+
     @Test fun weekHasOnlyMeals() = runBlocking {
         val base = FakeRecipes()
         val recipes = object : RecipeProvider by base {
