@@ -12,8 +12,9 @@ android {
         applicationId = "com.foodcreator.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        // Numéro de build de la CI : l'app le compare à la dernière version publiée pour proposer la mise à jour.
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "build $versionCode"
     }
     // Clé de test commune (mot de passe Android par défaut) : l'APK compilé par GitHub et celui compilé ailleurs
     // ont la même signature, donc une mise à jour s'installe par-dessus sans effacer les données de l'app.
